@@ -45,3 +45,11 @@
 #define LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT 0
 #endif
 
+/* --- Optional HMAC-SHA256 bootloader signature (bootloader/src/
+ * bootloader_signature_hmac.c). 0 keeps platform_verify_bootloader_signature
+ * fail-closed unless the board defines it. 1 makes that file define it as
+ * HMAC-SHA256(key, SHA-256(bootloader image)) with the key returned by the
+ * board's launchcore_bootloader_signing_key(). */
+#ifndef LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC
+#define LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC 0
+#endif

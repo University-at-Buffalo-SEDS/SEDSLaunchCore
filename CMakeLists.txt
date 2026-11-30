@@ -28,6 +28,21 @@ else()
   message(FATAL_ERROR "LAUNCHCORE_SHA256_BACKEND must be software or stm32_hal (got '${LAUNCHCORE_SHA256_BACKEND}')")
 endif()
 
+# Bootloader self-update signature check. none keeps
+# platform_verify_bootloader_signature as the board defines it (fail-closed
+# templates/weak default). hmac_sha256 links bootloader_signature_hmac.c and a
+# key generated from LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE (keep it outside
+# the repository; create it with tools/sign_bootloader.py keygen).
+set(LAUNCHCORE_BOOTLOADER_SIGNATURE "none" CACHE STRING "Bootloader update signature: none or hmac_sha256")
+set_property(CACHE LAUNCHCORE_BOOTLOADER_SIGNATURE PROPERTY STRINGS none hmac_sha256)
+set(LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE "" CACHE FILEPATH "64-hex-digit key file for LAUNCHCORE_BOOTLOADER_SIGNATURE=hmac_sha256")
+if(NOT LAUNCHCORE_BOOTLOADER_SIGNATURE MATCHES "^(none|hmac_sha256)$")
+  message(FATAL_ERROR "LAUNCHCORE_BOOTLOADER_SIGNATURE must be none or hmac_sha256 (got '${LAUNCHCORE_BOOTLOADER_SIGNATURE}')")
+endif()
+if(LAUNCHCORE_BOOTLOADER_SIGNATURE STREQUAL "hmac_sha256" AND NOT LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE)
+  message(FATAL_ERROR "LAUNCHCORE_BOOTLOADER_SIGNATURE=hmac_sha256 requires LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE")
+endif()
+
 add_library(launchcore_core
   bootloader/src/app_install.c
   bootloader/src/boot_select.c
@@ -40,6 +55,7 @@ add_library(launchcore_core
   bootloader/src/persist.c
   bootloader/src/recovery.c
   bootloader/src/recovery_install.c
+  bootloader/src/hmac_sha256.c
   ${_launchcore_sha256_source}
   bootloader/src/storage.c
 )
@@ -110,6 +126,12 @@ target_include_directories(launchcore_bootloader.elf PRIVATE
   ${LAUNCHCORE_BOARD_DIR}
 )
 target_link_libraries(launchcore_bootloader.elf PRIVATE launchcore_core)
+if(LAUNCHCORE_BOOTLOADER_SIGNATURE STREQUAL "hmac_sha256")
+  target_sources(launchcore_bootloader.elf PRIVATE ${LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC_SOURCE})
+  target_compile_definitions(launchcore_bootloader.elf PRIVATE LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1)
+  launchcore_add_bootloader_signing_key(TARGET launchcore_bootloader.elf
+    KEY_FILE "${LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE}")
+endif()
 
 add_executable(example_app_external_xip.elf examples/app_external_xip/src/main.c)
 target_include_directories(example_app_external_xip.elf PRIVATE update_lib/include)
@@ -279,6 +301,29 @@ if(BUILD_TESTING)
     LAUNCHCORE_STM32_HAL_HEADER="fake_stm32_hal.h" FAKE_HAL_NEW_API=0 LAUNCHCORE_STORAGE_MOCK_FALLBACK)
   add_test(NAME sha256_context_release COMMAND test_sha256_context_release)
 
+  add_executable(test_hmac_sha256 tests/unit/test_hmac_sha256.c)
+  target_link_libraries(test_hmac_sha256 PRIVATE launchcore_core)
+  add_test(NAME hmac_sha256 COMMAND test_hmac_sha256)
+
+  # bootloader_signature_hmac.c enabled (accepts a valid HMAC only) and at its
+  # default (fail-closed even for a valid HMAC).
+  foreach(_variant enabled default)
+    set(_target test_bootloader_signature_hmac_${_variant})
+    add_executable(${_target} tests/unit/test_bootloader_signature_hmac.c
+      ${LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC_SOURCE})
+    target_link_libraries(${_target} PRIVATE launchcore_core)
+    if(_variant STREQUAL "enabled")
+      target_compile_definitions(${_target} PRIVATE LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1)
+    endif()
+    add_test(NAME bootloader_signature_hmac_${_variant} COMMAND ${_target})
+  endforeach()
+
+  add_executable(hmac_verify_cli tests/fixtures/hmac_verify_cli.c)
+  target_link_libraries(hmac_verify_cli PRIVATE launchcore_core)
+  add_test(NAME sign_bootloader_crosscheck
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host/test_sign_bootloader.py"
+            "$<TARGET_FILE:hmac_verify_cli>")
+
   # Unit assertions contain executable test operations. Release's NDEBUG must
   # never turn those checks/calls into a successful no-op. Keep production
   # libraries and example/firmware targets on their original profile flags.
@@ -288,7 +333,8 @@ if(BUILD_TESTING)
       test_persist test_persist_strict test_persist_strict_write test_recovery
       test_single_slot_install test_delta_update test_storage_route test_storage_lazy_erase
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
-      test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release)
+      test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
+      test_hmac_sha256 test_bootloader_signature_hmac_enabled test_bootloader_signature_hmac_default)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)

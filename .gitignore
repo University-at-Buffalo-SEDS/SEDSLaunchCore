@@ -8,3 +8,4 @@ build-*/
 *.a
 __pycache__/
 .pytest_cache/
+*.key

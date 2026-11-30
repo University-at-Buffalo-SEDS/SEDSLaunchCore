@@ -127,6 +127,7 @@ path: it silently drops options added upstream.
 | `LAUNCHCORE_RECOVERY_LCRP` and `LAUNCHCORE_LCRP_*` (`recovery_lcrp.h`) | see `docs/recovery_protocol.md` | Opt-in LCRP recovery protocol: listen window, write alignment, frame timeout. |
 | `LAUNCHCORE_SHA256_STM32_HAL_TIMEOUT_MS` | `1000u` | HAL timeout for the optional STM32 HASH SHA-256 backend. |
 | `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT` | `0` | `1`: the default SHA-256 lock hooks forward to `board_sha256_lock/unlock` (H7-Prototype names). |
+| `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC` | `0` | `1`: `bootloader_signature_hmac.c` defines `platform_verify_bootloader_signature` as HMAC-SHA256 (see `docs/bootloader_update_flow.md`). |
 
 Use the same values in the bootloader and the application build, since both
 read and write the shared metadata.
@@ -175,6 +176,7 @@ application that hashes from more than one thread overrides them with a mutex
 (make them no-ops before the scheduler starts and in interrupt context). Rules:
 always pair each init with exactly one final on the same thread, and never
 start a second digest before finishing the first. LaunchCore's own callers
-call final on their error paths too. The H7-Prototype names
+call final on their error paths too, and `launchcore_hmac_sha256` runs its two
+digests one after the other. The H7-Prototype names
 `board_sha256_lock/unlock` are kept with `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT=1`;
 new ports should override the `launchcore_` names.

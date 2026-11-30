@@ -448,6 +448,14 @@ Required behavior:
 Default or template implementations must fail closed for signature verification
 and bootloader flashing.
 
+An opt-in reference verifier is provided: built with
+`LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1`, `bootloader_signature_hmac.c` accepts
+only a 32-byte signature equal to `HMAC-SHA256(key, SHA-256(bootloader image))`,
+compared in constant time, with the key supplied by the board through
+`launchcore_bootloader_signing_key()`. `tools/sign_bootloader.py` creates keys
+and signatures for it. HMAC keys are shared secrets held by the bootloader; see
+`docs/security_model.md`.
+
 Combined bundles install a strictly newer signed bootloader first, set the
 continuation flag, and reset. The new bootloader then validates and installs the
 staged application. Bootloader-only bundles stop after replacement; app-only

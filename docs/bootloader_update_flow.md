@@ -35,3 +35,47 @@ Hardware ports must implement:
 - exact write-protection/option-byte policy for the bootloader region
 
 The default weak implementations fail closed.
+
+## Signing bootloaders with HMAC-SHA256 (optional)
+
+`platform_verify_bootloader_signature(hash, signature, len)` receives the
+SHA-256 of the staged bootloader and the bundle's signature bytes. LaunchCore's
+opt-in implementation accepts exactly
+`HMAC-SHA256(key, SHA-256(bootloader.bin))`, 32 bytes, the same scheme the
+H7-Prototype bootloader verifies. Read `docs/security_model.md` first: the
+bootloader holds the shared key, so readout protection matters.
+
+Board side:
+
+1. Add `bootloader/src/hmac_sha256.c` and
+   `bootloader/src/bootloader_signature_hmac.c` to the bootloader sources
+   (`LAUNCHCORE_HMAC_SHA256_SOURCE`, `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC_SOURCE`
+   from `cmake/launchcore_crypto.cmake`) and compile them with
+   `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1` (compiler definition or
+   `LAUNCHCORE_CONFIG_FILE`).
+2. Remove the board's own `platform_verify_bootloader_signature()`.
+3. Provide the key: `launchcore_add_bootloader_signing_key(TARGET <bootloader>
+   KEY_FILE <path outside the repo>)` generates
+   `launchcore_bootloader_signing_key()` in the build tree, or implement that
+   function yourself (for example from OTP).
+
+The top-level LaunchCore build does all three with
+`-DLAUNCHCORE_BOOTLOADER_SIGNATURE=hmac_sha256
+-DLAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE=<path>`.
+
+Release side:
+
+```sh
+tools/sign_bootloader.py keygen --output ~/keys/board_bootloader.key   # once
+tools/sign_bootloader.py sign --key-file ~/keys/board_bootloader.key \
+    --bootloader build/Bootloader.bin --output build/Bootloader.sig
+tools/mkbundle.py --bootloader build/Bootloader.bin --bootloader-version 2 \
+    --bootloader-signature build/Bootloader.sig [--app app.launchcore.img] \
+    --output build/update.lcbundle
+tools/sign_bootloader.py verify --key-file ~/keys/board_bootloader.key \
+    --bundle build/update.lcbundle
+```
+
+Raise `LAUNCHCORE_BOOTLOADER_VERSION` in the new bootloader and pass the same
+number as `--bootloader-version`; a bundle only installs a strictly newer
+bootloader.
