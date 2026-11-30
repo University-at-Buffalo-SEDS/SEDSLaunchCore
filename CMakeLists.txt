@@ -24,6 +24,13 @@ add_library(launchcore_core
   bootloader/src/storage.c
 )
 target_include_directories(launchcore_core PUBLIC bootloader/include)
+# Host builds keep the RAM mock as the default storage driver for tests and
+# examples. Firmware builds never link it: a board registers its own driver,
+# and unregistered storage fails with LAUNCHCORE_STORAGE_ERR_INIT.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
+  target_sources(launchcore_core PRIVATE bootloader/src/storage_mock.c)
+  target_compile_definitions(launchcore_core PRIVATE LAUNCHCORE_STORAGE_MOCK_FALLBACK)
+endif()
 
 add_library(launchcore_update_lib
   update_lib/src/update_begin.c
@@ -125,6 +132,23 @@ if(BUILD_TESTING)
   target_link_libraries(test_ab_slot_safety PRIVATE launchcore_update_lib)
   add_test(NAME ab_slot_safety COMMAND test_ab_slot_safety)
 
+  # storage.c as firmware compiles it (no mock fallback), and a board that
+  # still ships its own storage_dispatch.c with every other core source.
+  add_executable(test_storage_dispatch tests/unit/test_storage_dispatch.c
+    bootloader/src/storage.c bootloader/src/metadata.c bootloader/src/crc32.c)
+  target_include_directories(test_storage_dispatch PRIVATE bootloader/include)
+  add_test(NAME storage_dispatch COMMAND test_storage_dispatch)
+
+  add_executable(test_legacy_storage_dispatch tests/unit/test_storage_dispatch.c
+    tests/fixtures/legacy_storage_dispatch.c
+    bootloader/src/app_install.c bootloader/src/boot_select.c bootloader/src/bootloader_update.c
+    bootloader/src/bundle.c bootloader/src/delta.c bootloader/src/crc32.c
+    bootloader/src/image_validate.c bootloader/src/metadata.c bootloader/src/persist.c
+    bootloader/src/recovery.c bootloader/src/recovery_install.c bootloader/src/sha256.c)
+  target_include_directories(test_legacy_storage_dispatch PRIVATE bootloader/include)
+  target_compile_definitions(test_legacy_storage_dispatch PRIVATE LEGACY_DISPATCH)
+  add_test(NAME legacy_storage_dispatch COMMAND test_legacy_storage_dispatch)
+
   add_executable(test_streamed_bootloader_update tests/unit/test_streamed_bootloader_update.c)
   target_link_libraries(test_streamed_bootloader_update PRIVATE launchcore_core)
   add_test(NAME streamed_bootloader_update COMMAND test_streamed_bootloader_update)
@@ -162,6 +186,7 @@ if(BUILD_TESTING)
   # libraries and example/firmware targets on their original profile flags.
   set(_launchcore_assertion_tests
       test_image_header test_metadata test_slot_select test_streamed_update test_ab_slot_safety
+      test_storage_dispatch test_legacy_storage_dispatch
       test_streamed_bootloader_update test_persist test_persist_strict test_persist_strict_write
       test_recovery test_single_slot_install test_delta_update)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)

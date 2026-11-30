@@ -1,85 +1,62 @@
 #include "launchcore/metadata.h"
 #include "launchcore/storage.h"
-#include <string.h>
+#include <stddef.h>
 
-#define MOCK_STORAGE_SIZE (16u * 1024u * 1024u)
-
-static uint8_t mock_storage[MOCK_STORAGE_SIZE];
+/*
+ * Storage dispatch. A board registers its driver with
+ * launchcore_storage_set_driver() before launchcore_storage_init(). Until then
+ * every operation fails with LAUNCHCORE_STORAGE_ERR_INIT against an empty
+ * layout. Host builds compiled with LAUNCHCORE_STORAGE_MOCK_FALLBACK fall back
+ * to the RAM mock in storage_mock.c instead.
+ */
 static const launchcore_storage_driver_t *active_driver;
 
-static const launchcore_storage_layout_t mock_layout = {
-    .slot_a_base = 0x00000000u,
-    .slot_a_size = 0x00400000u,
-    .slot_b_base = 0x00400000u,
-    .slot_b_size = 0x00400000u,
-    .metadata0_base = 0x00F00000u,
-    .metadata1_base = 0x00F10000u,
-    .metadata_size = 0x00001000u,
-    .bootloader_staging_base = 0x00C00000u,
-    .bootloader_staging_size = 0x00100000u,
-    .app_staging_base = 0x00800000u,
-    .app_staging_size = 0x00400000u,
-    .persistent_data_base = 0x00E00000u,
-    .persistent_data_size = 0x00020000u,
-    .persistent_data_erase_size = 0x00001000u,
-    .persistent_data_write_size = 16u,
-    .supports_xip = true,
+#ifdef LAUNCHCORE_STORAGE_MOCK_FALLBACK
+extern const launchcore_storage_driver_t launchcore_storage_mock_driver;
+#define LAUNCHCORE_STORAGE_FALLBACK (&launchcore_storage_mock_driver)
+#else
+static const launchcore_storage_layout_t null_layout;
+
+static launchcore_storage_status_t null_init(void) { return LAUNCHCORE_STORAGE_ERR_INIT; }
+static launchcore_storage_status_t null_erase(uint32_t addr, uint32_t len)
+{
+    (void)addr;
+    (void)len;
+    return LAUNCHCORE_STORAGE_ERR_INIT;
+}
+static launchcore_storage_status_t null_write(uint32_t addr, const void *data, uint32_t len)
+{
+    (void)addr;
+    (void)data;
+    (void)len;
+    return LAUNCHCORE_STORAGE_ERR_INIT;
+}
+static launchcore_storage_status_t null_read(uint32_t addr, void *data, uint32_t len)
+{
+    (void)addr;
+    (void)data;
+    (void)len;
+    return LAUNCHCORE_STORAGE_ERR_INIT;
+}
+static launchcore_storage_status_t null_enable_memory_mapped(void) { return LAUNCHCORE_STORAGE_ERR_INIT; }
+static bool null_is_executable_addr(uint32_t addr)
+{
+    (void)addr;
+    return false;
+}
+static const launchcore_storage_layout_t *null_layout_fn(void) { return &null_layout; }
+
+static const launchcore_storage_driver_t null_driver = {
+    .init = null_init,
+    .erase = null_erase,
+    .write = null_write,
+    .read = null_read,
+    .enable_memory_mapped = null_enable_memory_mapped,
+    .is_executable_addr = null_is_executable_addr,
+    .layout = null_layout_fn,
 };
-
-static bool range_ok(uint32_t addr, uint32_t len)
-{
-    return addr <= MOCK_STORAGE_SIZE && len <= MOCK_STORAGE_SIZE - addr;
-}
-
-static launchcore_storage_status_t mock_init(void)
-{
-    static bool initialized;
-    if (!initialized) {
-        memset(mock_storage, 0xFF, sizeof(mock_storage));
-        initialized = true;
-    }
-    return LAUNCHCORE_STORAGE_OK;
-}
-
-static launchcore_storage_status_t mock_erase(uint32_t addr, uint32_t len)
-{
-    if (!range_ok(addr, len)) return LAUNCHCORE_STORAGE_ERR_RANGE;
-    memset(&mock_storage[addr], 0xFF, len);
-    return LAUNCHCORE_STORAGE_OK;
-}
-
-static launchcore_storage_status_t mock_write(uint32_t addr, const void *data, uint32_t len)
-{
-    if (data == NULL || !range_ok(addr, len)) return LAUNCHCORE_STORAGE_ERR_RANGE;
-    if (addr >= mock_layout.persistent_data_base &&
-        addr < mock_layout.persistent_data_base + mock_layout.persistent_data_size &&
-        addr % mock_layout.persistent_data_write_size != 0u) {
-        return LAUNCHCORE_STORAGE_ERR_RANGE;
-    }
-    memcpy(&mock_storage[addr], data, len);
-    return LAUNCHCORE_STORAGE_OK;
-}
-
-static launchcore_storage_status_t mock_read(uint32_t addr, void *data, uint32_t len)
-{
-    if (data == NULL || !range_ok(addr, len)) return LAUNCHCORE_STORAGE_ERR_RANGE;
-    memcpy(data, &mock_storage[addr], len);
-    return LAUNCHCORE_STORAGE_OK;
-}
-
-static launchcore_storage_status_t mock_enable_memory_mapped(void) { return LAUNCHCORE_STORAGE_OK; }
-static bool mock_is_executable_addr(uint32_t addr) { return range_ok(addr, 4u); }
-static const launchcore_storage_layout_t *mock_layout_fn(void) { return &mock_layout; }
-
-static const launchcore_storage_driver_t mock_driver = {
-    .init = mock_init,
-    .erase = mock_erase,
-    .write = mock_write,
-    .read = mock_read,
-    .enable_memory_mapped = mock_enable_memory_mapped,
-    .is_executable_addr = mock_is_executable_addr,
-    .layout = mock_layout_fn,
-};
+#define LAUNCHCORE_STORAGE_FALLBACK (&null_driver)
+#endif
 
 void launchcore_storage_set_driver(const launchcore_storage_driver_t *driver)
 {
@@ -88,7 +65,7 @@ void launchcore_storage_set_driver(const launchcore_storage_driver_t *driver)
 
 const launchcore_storage_driver_t *launchcore_storage_driver(void)
 {
-    return active_driver != NULL ? active_driver : &mock_driver;
+    return active_driver != NULL ? active_driver : LAUNCHCORE_STORAGE_FALLBACK;
 }
 
 launchcore_storage_status_t launchcore_storage_init(void)

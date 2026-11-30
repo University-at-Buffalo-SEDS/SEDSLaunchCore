@@ -9,6 +9,15 @@ other linker families.
 Keep flash erase and write rules inside the storage driver and validate
 stack/reset ranges before jumping to an application.
 
+Compile `bootloader/src/storage.c` with the other core sources and register the
+board driver with `launchcore_storage_set_driver()` before
+`launchcore_storage_init()`. Firmware builds contain no mock storage: until a
+driver is registered every storage call returns `LAUNCHCORE_STORAGE_ERR_INIT`.
+The RAM mock lives in `bootloader/src/storage_mock.c` and is linked only by
+LaunchCore's host build. Boards that carried their own `storage_dispatch.c` to
+avoid the mock can delete it and compile `storage.c` instead (never both: they
+define the same functions).
+
 Set the persistent-data base, size, erase size, and write size in the storage
 layout. `persistent_data_write_size` must match the flash programming unit and
 be a power of two from 4 through 32 bytes; align `persistent_data_base` to both

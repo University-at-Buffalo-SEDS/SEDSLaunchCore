@@ -48,6 +48,9 @@ typedef struct {
     const launchcore_storage_layout_t *(*layout)(void);
 } launchcore_storage_driver_t;
 
+/* Host-only RAM mock driver (bootloader/src/storage_mock.c). */
+extern const launchcore_storage_driver_t launchcore_storage_mock_driver;
+
 void launchcore_storage_set_driver(const launchcore_storage_driver_t *driver);
 const launchcore_storage_driver_t *launchcore_storage_driver(void);
 launchcore_storage_status_t launchcore_storage_init(void);
