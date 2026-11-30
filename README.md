@@ -2,7 +2,8 @@
 
 Current stable release: **v1.1.0**. CMake consumers should fetch the
 `v1.1.0` tag rather than a development commit. Public interfaces and image
-format changes are recorded in [`CHANGELOG.md`](CHANGELOG.md).
+format changes are recorded in [`CHANGELOG.md`](CHANGELOG.md); board
+migration notes are in [`docs/migration.md`](docs/migration.md).
 
 SEDS LaunchCore is a small STM32 bootloader framework. The bootloader runs from
 internal flash, validates A/B firmware slots in internal or external storage,
@@ -31,7 +32,11 @@ The current repository includes:
   recovery streaming when A/B capacity is unavailable.
 - Streamed app-only, bootloader-only, and combined bootloader-plus-app bundles.
 - Staged bootloader-update manifest flow with a separate bootloader signature hook.
-- Minimal recovery command parser.
+- Minimal recovery command parser and an optional LCRP binary recovery
+  protocol with its host tool (`tools/launchcore_recover.py`).
+- Optional routing storage driver with lazy erase-on-first-write, STM32 HAL
+  hardware SHA-256, HMAC-SHA256 bootloader signatures, a boot-info hand-off
+  block, per-slot linker generation, and STM32H7 HyperBus/XIP drivers.
 - Python image and metadata inspection tools.
 
 Build and test on the host:
