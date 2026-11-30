@@ -30,3 +30,18 @@
 #ifndef LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS
 #define LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS 256u
 #endif
+/* --- Optional STM32 HAL SHA-256 backend (bootloader/src/sha256_stm32_hal.c).
+ * Unused by the default software backend. */
+
+/* Timeout passed to the HAL calls that wait for the HASH peripheral. */
+#ifndef LAUNCHCORE_SHA256_STM32_HAL_TIMEOUT_MS
+#define LAUNCHCORE_SHA256_STM32_HAL_TIMEOUT_MS 1000u
+#endif
+
+/* 1: the default launchcore_sha256_lock/unlock forward to the H7-Prototype
+ * hook names board_sha256_lock/unlock, so firmware that overrides those keeps
+ * working unchanged. */
+#ifndef LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT
+#define LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT 0
+#endif
+

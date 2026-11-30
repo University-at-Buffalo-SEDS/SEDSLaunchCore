@@ -125,6 +125,55 @@ path: it silently drops options added upstream.
 | `LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS` | `256u` | Sectors all lazy-erase routes of the routing driver may hold together (two RAM bits each, only when `storage_route.c` is compiled). See [storage.md](storage.md). |
 | `LAUNCHCORE_VALIDATE_CHUNK_SIZE` (`image.h`) | `256u` | Stack buffer used for chunked CRC32/SHA-256 validation and copies. |
 | `LAUNCHCORE_RECOVERY_LCRP` and `LAUNCHCORE_LCRP_*` (`recovery_lcrp.h`) | see `docs/recovery_protocol.md` | Opt-in LCRP recovery protocol: listen window, write alignment, frame timeout. |
+| `LAUNCHCORE_SHA256_STM32_HAL_TIMEOUT_MS` | `1000u` | HAL timeout for the optional STM32 HASH SHA-256 backend. |
+| `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT` | `0` | `1`: the default SHA-256 lock hooks forward to `board_sha256_lock/unlock` (H7-Prototype names). |
 
 Use the same values in the bootloader and the application build, since both
 read and write the shared metadata.
+
+## Hardware SHA-256 (STM32 HASH peripheral)
+
+`bootloader/src/sha256_stm32_hal.c` implements the `launchcore_sha256_*` API on
+the STM32 HASH peripheral through the ST HAL. It replaces `sha256.c`; never link
+both. Digests are identical to the software backend.
+
+- **LaunchCore CMake:** `-DLAUNCHCORE_SHA256_BACKEND=stm32_hal` with
+  `LAUNCHCORE_STM32_HAL_INCLUDE_DIRS` (HAL, CMSIS device/core, and the directory
+  holding `stm32xxxx_hal_conf.h`), `LAUNCHCORE_STM32_HAL_DEFINITIONS` (e.g.
+  `STM32H563xx;USE_HAL_DRIVER`) and `LAUNCHCORE_STM32_HAL_SOURCES` (the HAL
+  HASH driver and what it needs). The default is `software`.
+- **Board CMake that lists core sources:** swap `sha256.c` for
+  `${sedslaunchcore_SOURCE_DIR}/bootloader/src/sha256_stm32_hal.c`. Boards with
+  the `LAUNCHCORE_HARDWARE_SHA256_SOURCE` hook set it to that path (or to
+  `LAUNCHCORE_SHA256_STM32_HAL_SOURCE`, defined by
+  `cmake/launchcore_crypto.cmake`, which `cmake/launchcore_stm32.cmake`
+  includes). Also compile `stm32xxxx_hal_hash.c` (and `stm32xxxx_hal_hash_ex.c`
+  on U5/H7).
+
+The HAL header is found by family (`stm32h5xx_hal.h`, `stm32u5xx_hal.h`,
+`stm32h7xx_hal.h`, `stm32h7rsxx_hal.h`) together with its `_hal_hash.h`, so
+`HAL_HASH_MODULE_ENABLED` is not required; define `LAUNCHCORE_STM32_HAL_HEADER`
+(and `LAUNCHCORE_STM32_HAL_HASH_HEADER`) for other families. The HAL API is
+chosen from the HAL's own macros: `HASH_BYTE_SWAP` means the current API
+(STM32H5: `HAL_HASH_Accumulate`/`AccumulateLast`, `Instance = HASH`,
+`HASH_ALGOSELECTION_SHA256`), `HASH_DATATYPE_8B` the legacy one (STM32U5/H7:
+`HAL_HASHEx_SHA256_Accmlt`/`Accmlt_End`). Force it with
+`LAUNCHCORE_SHA256_STM32_HAL_API=1` (legacy) or `2` (current).
+
+The backend enables the HASH clock itself in `launchcore_sha256_init()` and does
+not define `HAL_HASH_MspInit`, so it cannot collide with a CubeMX-generated
+one. It calls `HAL_HASH_DeInit` in every `launchcore_sha256_final()`. Any HAL
+error, NULL context, or NULL data makes final write an all-zero digest, so
+validation fails closed.
+
+**Thread safety.** There is one peripheral and one static HAL handle, so one
+digest at a time, and the peripheral context is not saved between digests.
+`launchcore_sha256_lock()` is called at the start of `launchcore_sha256_init()`
+and `launchcore_sha256_unlock()` at the end of `launchcore_sha256_final()`,
+on every path including HAL failures. Both are weak no-ops; an RTOS
+application that hashes from more than one thread overrides them with a mutex
+(make them no-ops before the scheduler starts and in interrupt context). Rules:
+always pair each init with exactly one final on the same thread, and never
+start a second digest before finishing the first. The H7-Prototype names
+`board_sha256_lock/unlock` are kept with `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT=1`;
+new ports should override the `launchcore_` names.

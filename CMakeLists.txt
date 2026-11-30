@@ -7,6 +7,26 @@ set(LAUNCHCORE_BOARD "stm32h7_extflash_example" CACHE STRING "Board port to buil
 set(LAUNCHCORE_CPU "" CACHE STRING "ARM Cortex-M CPU for custom STM32 board ports, e.g. cortex-m4, cortex-m7, cortex-m33.")
 
 include(CTest)
+include(cmake/launchcore_crypto.cmake)
+
+# SHA-256 used by image validation and bootloader updates. stm32_hal uses the
+# STM32 HASH peripheral (bootloader/src/sha256_stm32_hal.c); the HAL include
+# directories, HAL HASH sources, and device definition are then required.
+set(LAUNCHCORE_SHA256_BACKEND "software" CACHE STRING "SHA-256 implementation: software or stm32_hal")
+set_property(CACHE LAUNCHCORE_SHA256_BACKEND PROPERTY STRINGS software stm32_hal)
+set(LAUNCHCORE_STM32_HAL_INCLUDE_DIRS "" CACHE STRING "STM32 HAL/CMSIS include directories for LAUNCHCORE_SHA256_BACKEND=stm32_hal")
+set(LAUNCHCORE_STM32_HAL_SOURCES "" CACHE STRING "STM32 HAL sources (HASH driver and its dependencies) for LAUNCHCORE_SHA256_BACKEND=stm32_hal")
+set(LAUNCHCORE_STM32_HAL_DEFINITIONS "" CACHE STRING "Compile definitions for the STM32 HAL, e.g. STM32H563xx;USE_HAL_DRIVER")
+if(LAUNCHCORE_SHA256_BACKEND STREQUAL "software")
+  set(_launchcore_sha256_source ${LAUNCHCORE_SHA256_SOFTWARE_SOURCE})
+elseif(LAUNCHCORE_SHA256_BACKEND STREQUAL "stm32_hal")
+  if(NOT LAUNCHCORE_STM32_HAL_INCLUDE_DIRS)
+    message(FATAL_ERROR "LAUNCHCORE_SHA256_BACKEND=stm32_hal requires LAUNCHCORE_STM32_HAL_INCLUDE_DIRS")
+  endif()
+  set(_launchcore_sha256_source ${LAUNCHCORE_SHA256_STM32_HAL_SOURCE} ${LAUNCHCORE_STM32_HAL_SOURCES})
+else()
+  message(FATAL_ERROR "LAUNCHCORE_SHA256_BACKEND must be software or stm32_hal (got '${LAUNCHCORE_SHA256_BACKEND}')")
+endif()
 
 add_library(launchcore_core
   bootloader/src/app_install.c
@@ -20,10 +40,14 @@ add_library(launchcore_core
   bootloader/src/persist.c
   bootloader/src/recovery.c
   bootloader/src/recovery_install.c
-  bootloader/src/sha256.c
+  ${_launchcore_sha256_source}
   bootloader/src/storage.c
 )
 target_include_directories(launchcore_core PUBLIC bootloader/include)
+if(LAUNCHCORE_SHA256_BACKEND STREQUAL "stm32_hal")
+  target_include_directories(launchcore_core PUBLIC ${LAUNCHCORE_STM32_HAL_INCLUDE_DIRS})
+  target_compile_definitions(launchcore_core PUBLIC ${LAUNCHCORE_STM32_HAL_DEFINITIONS})
+endif()
 # Host builds keep the RAM mock as the default storage driver for tests and
 # examples. Firmware builds never link it: a board registers its own driver,
 # and unregistered storage fails with LAUNCHCORE_STORAGE_ERR_INIT.
@@ -220,17 +244,39 @@ if(BUILD_TESTING)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host/lcrp_crosscheck.py"
               "$<TARGET_FILE:lcrp_pipe_device>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/lcrp_golden.txt")
   endif()
+  # STM32 HAL SHA-256 backend against a fake HAL built on the software
+  # SHA-256: legacy (U5/H7) and current (H5) HAL APIs, and the H7-Prototype
+  # board_sha256_lock/unlock hook names.
+  set(_launchcore_fake_hal tests/fixtures/fake_stm32_hal)
+  foreach(_variant legacy current board_lock)
+    set(_target test_sha256_stm32_hal_${_variant})
+    add_executable(${_target} tests/unit/test_sha256_stm32_hal.c
+      bootloader/src/sha256_stm32_hal.c
+      ${_launchcore_fake_hal}/fake_stm32_hal.c
+      ${_launchcore_fake_hal}/fake_sw_sha256.c)
+    target_include_directories(${_target} PRIVATE bootloader/include ${_launchcore_fake_hal})
+    target_compile_definitions(${_target} PRIVATE LAUNCHCORE_STM32_HAL_HEADER="fake_stm32_hal.h")
+    if(_variant STREQUAL "current")
+      target_compile_definitions(${_target} PRIVATE FAKE_HAL_NEW_API=1)
+    else()
+      target_compile_definitions(${_target} PRIVATE FAKE_HAL_NEW_API=0)
+    endif()
+    if(_variant STREQUAL "board_lock")
+      target_compile_definitions(${_target} PRIVATE LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT=1)
+    endif()
+    add_test(NAME sha256_stm32_hal_${_variant} COMMAND ${_target})
+  endforeach()
 
   # Unit assertions contain executable test operations. Release's NDEBUG must
   # never turn those checks/calls into a successful no-op. Keep production
   # libraries and example/firmware targets on their original profile flags.
   set(_launchcore_assertion_tests
       test_image_header test_metadata test_slot_select test_streamed_update test_ab_slot_safety
-      test_storage_dispatch test_legacy_storage_dispatch
-      test_streamed_bootloader_update test_persist test_persist_strict test_persist_strict_write
-      test_recovery test_single_slot_install test_delta_update
-      test_storage_route test_storage_lazy_erase test_storage_route_h7
-      test_recovery_lcrp test_recovery_override)
+      test_storage_dispatch test_legacy_storage_dispatch test_streamed_bootloader_update
+      test_persist test_persist_strict test_persist_strict_write test_recovery
+      test_single_slot_install test_delta_update test_storage_route test_storage_lazy_erase
+      test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
+      test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)
