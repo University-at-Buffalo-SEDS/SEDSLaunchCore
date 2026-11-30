@@ -7,6 +7,28 @@ together, as always, because both read and write the shared metadata.
 
 ## Behaviour changes for every board
 
+- **`mkimage.py` refuses a misaligned vector table.** `--check-vectors` now
+  defaults to `error` (was `warn`): packaging fails when the vector table at
+  `--vector-table` is not aligned to its size rounded up to a power of two
+  (min 128 bytes), e.g. an STM32H5/U5 table (142-149 entries, needs `0x400`)
+  behind a `0x200` header. A failing board either raises its header to the
+  required size (bootloader BSP `BOARD_VECTOR_TABLE`/`IMAGE_HEADER_BYTES`, the
+  app linker origin and `VECT_TAB_OFFSET` together) or, for an unusual layout
+  only, passes `--check-vectors warn` or `off`. Boards that already pass
+  `--check-vectors error` see no change. Passing `--elf $<TARGET_FILE:app>` is
+  recommended: the count then comes from the ELF's `.isr_vector` section
+  instead of an estimate, and a slot A link packaged for slot B is refused.
+  An explicit `--vector-count` now follows `--check-vectors` too.
+- **Cortex-M33 defaults to a `0x400` header.** `launchcore_get_default_image_header_size()`,
+  the generators' `CPU cortex-m33` and `mkimage.py --cpu cortex-m33` now give
+  `0x400` (header size and vector alignment), so STM32H5/U5 layouts get a valid
+  table without passing it explicitly. Boards that pass `HEADER_SIZE`,
+  `--header-size`, or define `<prefix>_IMAGE_HEADER_BYTES`/`<prefix>_VECTOR_TABLE`
+  are unaffected, as are Cortex-M4 (STM32G4, `0x200`) and Cortex-M7 boards. An
+  M33 board that relied on the `0x200` default with a table of at most 128
+  entries now fails configure; pass `HEADER_SIZE 0x200` with `VECTOR_COUNT <n>`
+  (or `VECTOR_ALIGNMENT 0x200`) to keep its layout.
+
 - **Images must match their slot.** `launchcore_update_finish()` returns
   `LAUNCHCORE_ERR_BAD_IMAGE`, and the bootloader refuses to boot from any slot,
   when the image header's `slot_base_addr` is not the base of the slot holding

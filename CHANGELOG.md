@@ -25,7 +25,21 @@ Safety fixes (all boards; see [docs/migration.md](docs/migration.md)):
   copies of `sha256_hardware.c` with the old `void` signature no longer compile
   against this header; replace them with `sha256_stm32_hal.c`.
 
+- `mkimage.py` refuses a misaligned vector table by default
+  (`--check-vectors` now defaults to `error`; `warn`/`off` opt out). The entry
+  count comes from `--vector-count`, the new `--elf` option (size of the
+  `.isr_vector` section or `g_pfnVectors` symbol, which must also be linked at
+  `--vector-table`), or an estimate from the payload.
+
 Porting and integration:
+
+- The default image header for Cortex-M33 is `0x400` (was `0x200`), matching
+  the 142-149 entry STM32H5/U5 vector tables; Cortex-M4 (STM32G4) keeps `0x200`
+  and Cortex-M7 keeps `0x400`.
+- `launchcore_generate_linker_scripts()` and
+  `launchcore_generate_slot_linker_scripts()` take `VECTOR_COUNT` to derive the
+  vector alignment (and the slot generator's default header size) from the
+  part's table; new helper `launchcore_get_vector_table_alignment()`.
 
 - Every `launchcore/config.h` option has an `#ifndef` default, and
   `LAUNCHCORE_CONFIG_FILE` names an optional board header included first.

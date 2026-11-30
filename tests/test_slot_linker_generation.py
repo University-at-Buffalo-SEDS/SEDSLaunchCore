@@ -153,7 +153,92 @@ def entry_point(elf: Path) -> int:
     return int(re.search(r"Entry point address:\s+0x([0-9a-f]+)", out).group(1), 16)
 
 
+def mkimage(binary: Path, output: Path, slot_base: int, *extra: str,
+            header: int = 0x400) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "tools/mkimage.py"), "--input", str(binary),
+         "--output", str(output), "--cpu", "cortex-m7", "--slot-base", hex(slot_base),
+         "--vector-table", hex(slot_base + header), "--header-size", hex(header),
+         "--vector-alignment", "0x200", "--version", "1.0.0", "--xip", *extra],
+        capture_output=True, text=True)
+
+
+M33_BOARD_CONFIG = """
+#define LAUNCHCORE_INTERNAL_SRAM_BASE 0x20000000u
+#define LAUNCHCORE_INTERNAL_SRAM_SIZE 0x00040000u
+#define APP_SLOT_A_BASE 0x08008000u
+#define APP_SLOT_A_SIZE 0x00078000u
+#define APP_SLOT_B_BASE 0x08080000u
+#define APP_SLOT_B_SIZE 0x00078000u
+"""
+
+
+def m33_call(extra: str) -> str:
+    return f"""
+launchcore_generate_slot_linker_scripts(
+  BSP_CONFIG "${{CMAKE_SOURCE_DIR}}/board_config.h" LAYOUT_PREFIX APP {extra}
+  OUTPUT_DIRECTORY "${{CMAKE_BINARY_DIR}}/generated" SLOTS A B
+  OUT_APPLICATION_SCRIPTS APP_SCRIPTS OUT_HEADER_SIZE HEADER OUT_VECTOR_TABLES VECTORS)
+message(STATUS "LC_RESULT header=${{HEADER}} vectors=${{VECTORS}}")
+"""
+
+
 class SlotLinkerGenerationTests(unittest.TestCase):
+    def test_cortex_m33_defaults_to_a_0x400_header(self):
+        # STM32H5/U5 tables have 142-149 entries: 0x400 without being asked.
+        with tempfile.TemporaryDirectory() as directory:
+            result = configure(Path(directory), M33_BOARD_CONFIG, m33_call("CPU cortex-m33"))
+            self.assertEqual(result.returncode, 0, output_text(result))
+            self.assertIn("LC_RESULT header=0x400 vectors=0x8008400;0x8080400", result.stdout)
+
+    def test_cortex_m4_keeps_the_0x200_header(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = configure(Path(directory), M33_BOARD_CONFIG, m33_call("CPU cortex-m4"))
+            self.assertEqual(result.returncode, 0, output_text(result))
+            self.assertIn("LC_RESULT header=0x200 vectors=0x8008200;0x8080200", result.stdout)
+
+    def test_vector_count_derives_header_and_alignment(self):
+        cases = (("CPU cortex-m33 VECTOR_COUNT 125", "0x200"),   # e.g. an STM32L5
+                 ("CPU cortex-m4 VECTOR_COUNT 149", "0x400"),
+                 ("VECTOR_COUNT 300", "0x800"))
+        for extra, header in cases:
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
+                result = configure(Path(directory), M33_BOARD_CONFIG, m33_call(extra))
+                self.assertEqual(result.returncode, 0, output_text(result))
+                self.assertIn(f"LC_RESULT header={header} ", result.stdout)
+
+    def test_vector_count_rejects_a_misaligned_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = configure(Path(directory), M33_BOARD_CONFIG + "#define APP_VECTOR_TABLE 0x08008200u\n",
+                               m33_call("VECTOR_COUNT 142"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not aligned to 0x400", output_text(result))
+        with tempfile.TemporaryDirectory() as directory:
+            result = configure(Path(directory), M33_BOARD_CONFIG + "#define APP_VECTOR_TABLE 0x08008200u\n",
+                               m33_call("CPU cortex-m33"))
+            self.assertNotEqual(result.returncode, 0)
+
+    def test_single_script_generator_takes_vector_count(self):
+        board_config = """
+#define LAUNCHCORE_INTERNAL_FLASH_BASE 0x08000000u
+#define LAUNCHCORE_INTERNAL_FLASH_SIZE 0x00200000u
+#define LAUNCHCORE_INTERNAL_SRAM_BASE 0x20000000u
+#define LAUNCHCORE_INTERNAL_SRAM_SIZE 0x00040000u
+#define LAUNCHCORE_BOOTLOADER_SIZE 0x00008000u
+#define TEST_SLOT_A_BASE 0x08008000u
+#define TEST_SLOT_A_SIZE 0x00078000u
+#define TEST_VECTOR_TABLE 0x08008200u
+"""
+        for extra, ok in (("VECTOR_COUNT 118", True), ("VECTOR_COUNT 149", False),
+                          ("CPU cortex-m33", False), ("CPU cortex-m4", True)):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
+                result = configure(Path(directory), board_config, f"""
+launchcore_generate_linker_scripts(BSP_CONFIG "${{CMAKE_SOURCE_DIR}}/board_config.h"
+  LAYOUT_PREFIX TEST OUTPUT_DIRECTORY "${{CMAKE_BINARY_DIR}}/generated" {extra}
+  OUT_BOOTLOADER_SCRIPT BOOT_SCRIPT OUT_APPLICATION_SCRIPT APP_SCRIPT)
+""")
+                self.assertEqual(result.returncode == 0, ok, output_text(result))
+
     def generate_h7(self, root: Path, slot_b_vector: str = "0x91040400u") -> subprocess.CompletedProcess:
         return configure(root, H7_BOARD_CONFIG.format(slot_b_vector=slot_b_vector), f"""
 launchcore_generate_slot_linker_scripts(
@@ -236,6 +321,21 @@ message(STATUS "LC_RESULT header=${{HEADER}} vectors=${{VECTORS}} a=${{APP_SCRIP
                 self.assertLess(len(payload), 0x1000)
                 self.assertEqual(int.from_bytes(payload[0:4], "little"), 0x20020000)
                 self.assertEqual(int.from_bytes(payload[4:8], "little"), sym["Reset_Handler"] | 1)
+                # mkimage packages each slot's link with the default (fatal)
+                # vector check, both from the ELF's exact count and the estimate.
+                for extra in ((), ("--elf", str(elf))):
+                    packaged = mkimage(binary, root / f"app{slot}.img", base, *extra)
+                    self.assertEqual(packaged.returncode, 0, packaged.stderr)
+                    self.assertEqual(packaged.stderr, "")
+                # A 0x200 header would leave the 166-entry table misaligned.
+                misaligned = mkimage(binary, root / "bad.img", base, "--elf", str(elf),
+                                     header=0x200)
+                self.assertNotEqual(misaligned.returncode, 0)
+            # Slot A's link packaged for slot B is refused.
+            wrong_slot = mkimage(root / "appB.bin", root / "bad.img", 0x91040000,
+                                 "--elf", str(root / "appA.elf"))
+            self.assertNotEqual(wrong_slot.returncode, 0)
+            self.assertIn("another slot", wrong_slot.stderr)
 
     @unittest.skipUnless(HAVE_ARM, "arm-none-eabi toolchain not on PATH")
     def test_boot_info_reader_resolves_to_the_reserved_block(self):

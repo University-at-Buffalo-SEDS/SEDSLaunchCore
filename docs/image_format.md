@@ -5,47 +5,80 @@ vector table and firmware payload. The header includes image CRC32, SHA-256,
 version, XIP/COPY flags, vector table address, entry address, and reserved
 signature space.
 
-The payload begins exactly at `slot_base_addr + header_size`. Packaging defaults
-to a `0x200`-byte header so Cortex-M vector tables have a safe VTOR alignment;
-boards with a stricter requirement must pass it with `--vector-alignment`.
+The payload begins exactly at `slot_base_addr + header_size`, so the header
+size is also the vector table's offset in the slot. Packaging defaults to a
+`0x200`-byte header (`0x400` with `--cpu cortex-m7` or `--cpu cortex-m33`);
+boards with a stricter requirement pass it with `--header-size`.
 
 ## Header size and VTOR alignment
 
 VTOR requires the vector table to be aligned to its size rounded up to a power
-of two (at least 128 bytes). A table of up to 128 entries fits the `0x200`
-default; STM32H7 parts (Cortex-M7, 16 + 150 vectors = 664 bytes) need `0x400`,
-so the header there is `0x400` bytes and the vector table sits at
-`slot_base + 0x400` in every slot. STM32G4 tables (at most 118 entries) fit
-`0x200`, but STM32H5 (H523: 149 entries) and STM32U5 (U585: 142 entries)
-tables are larger than 128 entries and need a `0x400` header even though their
-Cortex-M33 core defaults to `0x200`.
+of two, at least 128 bytes:
+
+| Vector entries (16 + IRQs) | Required alignment | Examples |
+| --- | --- | --- |
+| up to 32 | `0x80` | |
+| 33-64 | `0x100` | |
+| 65-128 | `0x200` | STM32G4 (at most 118) |
+| 129-256 | `0x400` | STM32H7 (H735: 166), STM32H5 (H523: 149), STM32U5 (U585: 142) |
+
+The vector table sits at `slot_base + header_size`, and slot bases are flash
+sector aligned, so in practice the header size must be at least the required
+alignment.
 
 | Core | Default header size / vector alignment |
 | --- | --- |
 | `cortex-m7` | `0x400` |
-| everything else | `0x200` |
+| `cortex-m33` | `0x400` |
+| everything else (e.g. `cortex-m4`) | `0x200` |
 
 The CMake helpers use the same table (`launchcore_get_default_image_header_size()`,
 the `CPU` argument of the linker generators), and `tools/mkimage.py --cpu <core>`
 picks it as the default `--header-size` and `--vector-alignment`. Explicit
 `--header-size`/`--vector-alignment` always win, and invocations without
-`--cpu` behave exactly as before. A board whose table is larger than its
-core's default (for example an STM32H5 or STM32U5, whose M33 tables have more
-than 128 entries) passes the larger header explicitly (`0x400`).
+`--cpu` keep the `0x200` default. Every Cortex-M33 family LaunchCore targets
+(STM32H5, STM32U5, STM32U7) has tables of more than 128 entries, so the M33
+default is `0x400`; an M33 part with a smaller table (e.g. STM32L5) can keep
+`0x200` by passing `--header-size 0x200 --vector-alignment 0x200`, or
+`HEADER_SIZE`/`VECTOR_COUNT` to the CMake generators. Both generators accept
+`VECTOR_COUNT <entries>`, which sets the required alignment from the part's
+table (and, for `launchcore_generate_slot_linker_scripts()`, the default
+header size: the larger of `0x200` and that alignment).
 
-`mkimage.py` also checks the table itself:
+### The vector check in `mkimage.py`
 
-- `--vector-count N` fails unless `--vector-table` meets the alignment `N`
-  entries need.
-- Without it, the table length is estimated from the payload (entries that are
-  zero or Thumb addresses inside the payload) and a misaligned table produces a
-  warning; `--check-vectors error` makes that fatal and `--check-vectors off`
-  disables it. The estimate only stops short when handlers live outside the
-  payload (for example in ITCM), so it does not report false misalignments for
-  conventional tables.
+`mkimage.py` refuses to package an image whose vector table VTOR cannot use.
+It takes the entry count from, in order:
+
+1. `--vector-count N`;
+2. `--elf app.elf`: the size of the linked ELF's `.isr_vector` (or `.vectors`)
+   section, else of a sized `g_pfnVectors`/`__isr_vector`/`__Vectors` symbol.
+   The table must also be linked at `--vector-table` (or at `--load-addr` with
+   `--copy-ram`), which catches a slot A link packaged for slot B. An ELF
+   without a vector table is an error;
+3. otherwise an estimate from the payload: entries after the initial stack
+   pointer that are zero (reserved) or Thumb addresses inside the payload (or
+   inside the RAM copy for `--copy-ram`), with trailing zeros dropped. Handlers
+   outside the payload (for example in ITCM) end the scan early, so the
+   estimate can be short but does not overshoot; a payload whose reset vector
+   is not in the payload is not checked. Pass `--elf` (preferred) or
+   `--vector-count` to be exact.
+
+The check is the same for every slot of a per-slot build and for XIP and
+copy-to-RAM images. `--check-vectors` sets what a misaligned table does:
+
+| `--check-vectors` | Effect |
+| --- | --- |
+| `error` (default) | print the problem and exit non-zero; no image is written |
+| `warn` | print a warning and package the image anyway |
+| `off` | skip the check |
+
+`warn` and `off` are for unusual cases only, such as a payload whose first
+words are not the table the bootloader hands to VTOR. `--vector-alignment` is a
+separate hard check of `--vector-table` that `--check-vectors` does not relax.
 
 ```sh
 python3 tools/mkimage.py --input app_slotB.bin --output app_slotB.img \
   --cpu cortex-m7 --slot-base 0x91040000 --vector-table 0x91040400 \
-  --vector-count 166 --version 1.4.0 --xip
+  --elf app_slotB.elf --version 1.4.0 --xip
 ```

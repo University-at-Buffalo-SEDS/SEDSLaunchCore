@@ -136,11 +136,15 @@ target_link_options(app_slot_b PRIVATE -T "${H7_APP_LINKER_B}")
 Slot `<S>` comes from `<prefix>_SLOT_<S>_BASE` and `_SLOT_<S>_SIZE`. The header
 size (the vector table's offset in the slot) is `HEADER_SIZE`, else
 `<prefix>_IMAGE_HEADER_BYTES`, else `<prefix>_VECTOR_TABLE - <prefix>_SLOT_A_BASE`,
-else the CPU default from `launchcore_get_default_image_header_size()` (0x400
-for `cortex-m7`, 0x200 otherwise; STM32H5 and STM32U5 tables have more than
-128 entries, so those boards pass `HEADER_SIZE 0x400`). Any `<prefix>_VECTOR_TABLE` (slot A) or
+else the larger of 0x200 and what `VECTOR_COUNT` needs, else the CPU default
+from `launchcore_get_default_image_header_size()` (0x400 for `cortex-m7` and
+`cortex-m33`, so STM32H7, STM32H5 and STM32U5 get 0x400; 0x200 otherwise, which
+fits STM32G4's 118 entries). Any `<prefix>_VECTOR_TABLE` (slot A) or
 `<prefix>_SLOT_<S>_VECTOR_TABLE` the BSP defines must agree with it, and the
-vector table must meet `VECTOR_ALIGNMENT` (default: the CPU's header size).
+vector table must meet `VECTOR_ALIGNMENT` (default: what `VECTOR_COUNT` needs,
+else the CPU's header size); a misaligned table fails the configure step.
+`VECTOR_COUNT` is the part's vector-table length (16 + interrupts), e.g. 149
+for an STM32H523 or 142 for an STM32U585.
 Without `REGIONS` the single region `FIRMWARE_RAM` covers
 `LAUNCHCORE_INTERNAL_SRAM_BASE/SIZE`. `OUT_HEADER_SIZE` and `OUT_VECTOR_TABLES`
 return the values to pass to `tools/mkimage.py`; `OUT_BOOTLOADER_SCRIPT` also
@@ -150,9 +154,25 @@ not given, is listed in `docs/memory_maps.md`. `SECTIONS_INCLUDE` files are
 pulled into `SECTIONS` with `INCLUDE` for board-only output sections (H7's
 `.ext_heap` and `.capture_ring`); add them to the target's `LINK_DEPENDS`.
 
-`launchcore_generate_linker_scripts()` also accepts `CPU`, which only changes
-the default `VECTOR_ALIGNMENT` (0x400 for `cortex-m7`); its outputs are
-otherwise unchanged.
+`launchcore_generate_linker_scripts()` also accepts `CPU` and `VECTOR_COUNT`,
+which only change the default `VECTOR_ALIGNMENT` (from `VECTOR_COUNT`, else
+0x400 for `cortex-m7`/`cortex-m33`); its outputs are otherwise unchanged.
+
+Package each slot's image with `tools/mkimage.py`, passing the linked ELF so
+the vector check uses the table's exact size:
+
+```cmake
+add_custom_command(TARGET app POST_BUILD
+  COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:app> app.bin
+  COMMAND ${Python3_EXECUTABLE} ${LAUNCHCORE_DIR}/tools/mkimage.py
+          --input app.bin --output app.launchcore.img --elf $<TARGET_FILE:app>
+          --slot-base ${SLOT_BASE} --vector-table ${VECTOR_TABLE}
+          --header-size ${HEADER} --version ${APP_VERSION} --xip
+  VERBATIM)
+```
+
+A misaligned vector table fails the build by default (`--check-vectors error`);
+see [image_format.md](image_format.md#the-vector-check-in-mkimagepy).
 
 `launchcore_add_memory_report()` adds a post-link report with Bootloader,
 Firmware, and Peak image RAM rows followed by separately labeled Bootloader,

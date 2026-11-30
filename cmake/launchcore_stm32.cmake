@@ -23,20 +23,35 @@ endfunction()
 # Default LaunchCore image header size for a core, which is also the vector
 # table's offset inside a slot. VTOR needs the table aligned to its size
 # rounded up to a power of two, so a table of up to 128 entries fits 0x200 and
-# one of 129-256 entries needs 0x400. STM32G4 (at most 118 entries) fits the
-# 0x200 default; STM32H7 (Cortex-M7, 166 entries) gets 0x400 by default. The
-# Cortex-M33 default is still 0x200, but STM32H5 (e.g. H523: 149 entries) and
-# STM32U5 (e.g. U585: 142 entries) tables exceed 128 entries and need 0x400:
-# those boards, and any other whose table is larger than its core's default,
-# pass HEADER_SIZE explicitly.
+# one of 129-256 entries needs 0x400. STM32G4 (Cortex-M4, at most 118 entries)
+# keeps 0x200. STM32H7 (Cortex-M7, 166 entries), STM32H5 (Cortex-M33, H523:
+# 149 entries) and STM32U5 (Cortex-M33, U585: 142 entries) get 0x400. A
+# Cortex-M33 part with a smaller table (e.g. STM32L5) can pass HEADER_SIZE
+# 0x200 together with VECTOR_COUNT or VECTOR_ALIGNMENT.
 function(launchcore_get_default_image_header_size out_var cpu)
   string(TOLOWER "${cpu}" cpu_lower)
-  if(cpu_lower STREQUAL "cortex-m7")
+  if(cpu_lower STREQUAL "cortex-m7" OR cpu_lower STREQUAL "cortex-m33")
     set(header_size 0x400)
   else()
     set(header_size 0x200)
   endif()
   set(${out_var} "${header_size}" PARENT_SCOPE)
+endfunction()
+
+# VTOR alignment, in bytes, that a vector table of vector_count entries
+# (16 system exceptions + the part's interrupts) needs: the table size rounded
+# up to a power of two, at least 128 bytes.
+function(launchcore_get_vector_table_alignment out_var vector_count)
+  math(EXPR count "${vector_count}")
+  if(count LESS 2 OR count GREATER 512)
+    message(FATAL_ERROR "VECTOR_COUNT ${vector_count} is outside 2..512")
+  endif()
+  set(alignment 128)
+  math(EXPR table_bytes "${count} * 4")
+  while(alignment LESS table_bytes)
+    math(EXPR alignment "${alignment} * 2")
+  endwhile()
+  set(${out_var} "${alignment}" PARENT_SCOPE)
 endfunction()
 
 function(launchcore_apply_arm_options target_name cpu)
@@ -83,7 +98,7 @@ endfunction()
 # copies of a linker script just to change partition addresses.
 function(launchcore_generate_linker_scripts)
   set(one_value_args BSP_CONFIG LAYOUT_PREFIX OUTPUT_DIRECTORY VECTOR_ALIGNMENT
-      CPU OUT_BOOTLOADER_SCRIPT OUT_APPLICATION_SCRIPT)
+      VECTOR_COUNT CPU OUT_BOOTLOADER_SCRIPT OUT_APPLICATION_SCRIPT)
   cmake_parse_arguments(LINKER "" "${one_value_args}" "" ${ARGN})
   foreach(required_arg BSP_CONFIG LAYOUT_PREFIX OUTPUT_DIRECTORY
                        OUT_BOOTLOADER_SCRIPT OUT_APPLICATION_SCRIPT)
@@ -107,7 +122,9 @@ function(launchcore_generate_linker_scripts)
   if(lc_header_size LESS 0 OR lc_firmware_size LESS_EQUAL 0)
     message(FATAL_ERROR "Invalid Slot A/vector-table layout in ${layout_file}")
   endif()
-  if(NOT LINKER_VECTOR_ALIGNMENT AND LINKER_CPU)
+  if(NOT LINKER_VECTOR_ALIGNMENT AND LINKER_VECTOR_COUNT)
+    launchcore_get_vector_table_alignment(LINKER_VECTOR_ALIGNMENT "${LINKER_VECTOR_COUNT}")
+  elseif(NOT LINKER_VECTOR_ALIGNMENT AND LINKER_CPU)
     launchcore_get_default_image_header_size(LINKER_VECTOR_ALIGNMENT "${LINKER_CPU}")
   endif()
   if(NOT LINKER_VECTOR_ALIGNMENT)
@@ -182,6 +199,7 @@ endfunction()
 #     OUT_APPLICATION_SCRIPTS <var>             # list, same order as SLOTS
 #     [CPU cortex-m7]                           # default header size/alignment
 #     [HEADER_SIZE <bytes>] [VECTOR_ALIGNMENT <bytes>]
+#     [VECTOR_COUNT <entries>]                  # derive alignment/header from the part
 #     [REGIONS "NAME:ATTR:ORIGIN:LENGTH" ...]   # default FIRMWARE_RAM = internal SRAM
 #     [DATA_REGION <name>] [STACK_REGION <name>]
 #     [ITCM_REGION <name> [ITCM_RESERVE <bytes>]] [DTCM_REGION <name>]
@@ -193,12 +211,15 @@ endfunction()
 #
 # Slot <S> is read from <prefix>_SLOT_<S>_BASE and <prefix>_SLOT_<S>_SIZE. The
 # header size is HEADER_SIZE, else <prefix>_IMAGE_HEADER_BYTES, else
-# <prefix>_VECTOR_TABLE - <prefix>_SLOT_A_BASE, else the CPU default; any
+# <prefix>_VECTOR_TABLE - <prefix>_SLOT_A_BASE, else what VECTOR_COUNT needs
+# (at least 0x200), else the CPU default. The vector table must be aligned to
+# VECTOR_ALIGNMENT, else to what VECTOR_COUNT needs, else to the CPU default;
+# a misaligned table fails the configure step. Any
 # <prefix>_VECTOR_TABLE (slot A) or <prefix>_SLOT_<S>_VECTOR_TABLE that the
 # BSP defines must agree with it. docs/memory_maps.md documents the sections.
 function(launchcore_generate_slot_linker_scripts)
   set(one_value_args BSP_CONFIG LAYOUT_PREFIX OUTPUT_DIRECTORY CPU HEADER_SIZE
-      VECTOR_ALIGNMENT DATA_REGION STACK_REGION ITCM_REGION ITCM_RESERVE
+      VECTOR_ALIGNMENT VECTOR_COUNT DATA_REGION STACK_REGION ITCM_REGION ITCM_RESERVE
       DTCM_REGION DMA_REGION EXT_RAM_REGION BOOT_INFO_REGION BOOT_INFO_ADDRESS
       BOOT_INFO_SIZE HEAP_SIZE STACK_SIZE OUT_APPLICATION_SCRIPTS
       OUT_BOOTLOADER_SCRIPT OUT_HEADER_SIZE OUT_VECTOR_TABLES)
@@ -230,8 +251,17 @@ function(launchcore_generate_slot_linker_scripts)
     _launchcore_read_layout_define("${layout_file}" ${prefix}_SLOT_A_BASE slot_a_base)
     math(EXPR header_size "${slot_a_vector} - ${slot_a_base}")
   endif()
+  set(count_alignment "")
+  if(SL_VECTOR_COUNT)
+    launchcore_get_vector_table_alignment(count_alignment "${SL_VECTOR_COUNT}")
+  endif()
   if(header_size STREQUAL "")
-    if(SL_CPU)
+    if(NOT count_alignment STREQUAL "")
+      set(header_size 512)
+      if(count_alignment GREATER header_size)
+        set(header_size "${count_alignment}")
+      endif()
+    elseif(SL_CPU)
       launchcore_get_default_image_header_size(header_size "${SL_CPU}")
     else()
       set(header_size 0x200)
@@ -240,6 +270,8 @@ function(launchcore_generate_slot_linker_scripts)
   endif()
   if(SL_VECTOR_ALIGNMENT)
     math(EXPR vector_alignment "${SL_VECTOR_ALIGNMENT}")
+  elseif(NOT count_alignment STREQUAL "")
+    set(vector_alignment "${count_alignment}")
   elseif(SL_CPU)
     launchcore_get_default_image_header_size(vector_alignment "${SL_CPU}")
     math(EXPR vector_alignment "${vector_alignment}")
