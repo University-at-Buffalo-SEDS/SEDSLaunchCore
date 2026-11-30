@@ -64,11 +64,13 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_verify_staged
     launchcore_sha256_ctx_t sha256;
     uint32_t crc32 = 0u;
     uint32_t remaining = manifest->bootloader_image_size;
+    uint8_t hash[32];
     uint32_t address = manifest->bootloader_image_addr;
     launchcore_sha256_init(&sha256);
     while (remaining > 0u) {
         uint32_t chunk_size = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
         if (launchcore_storage_driver()->read(address, chunk, chunk_size) != LAUNCHCORE_STORAGE_OK) {
+            launchcore_sha256_final(&sha256, hash); /* releases a hardware SHA-256 backend */
             return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_STORAGE;
         }
         crc32 = launchcore_crc32_update(crc32, chunk, chunk_size);
@@ -76,12 +78,11 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_verify_staged
         address += chunk_size;
         remaining -= chunk_size;
     }
+    launchcore_sha256_final(&sha256, hash);
 
     if (crc32 != manifest->bootloader_crc32) {
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_BOOTLOADER_CRC;
     }
-    uint8_t hash[32];
-    launchcore_sha256_final(&sha256, hash);
     if (memcmp(hash, manifest->bootloader_sha256, sizeof(hash)) != 0) {
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_BOOTLOADER_HASH;
     }

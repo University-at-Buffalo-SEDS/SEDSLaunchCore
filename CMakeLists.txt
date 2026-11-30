@@ -267,6 +267,18 @@ if(BUILD_TESTING)
     add_test(NAME sha256_stm32_hal_${_variant} COMMAND ${_target})
   endforeach()
 
+  # Core callers always finish a SHA-256 context, so the hardware backend's
+  # lock is released on storage errors and CRC mismatches too.
+  add_executable(test_sha256_context_release tests/unit/test_sha256_context_release.c
+    bootloader/src/bootloader_update.c bootloader/src/image_validate.c bootloader/src/metadata.c
+    bootloader/src/crc32.c bootloader/src/storage.c bootloader/src/storage_mock.c
+    bootloader/src/sha256_stm32_hal.c
+    ${_launchcore_fake_hal}/fake_stm32_hal.c ${_launchcore_fake_hal}/fake_sw_sha256.c)
+  target_include_directories(test_sha256_context_release PRIVATE bootloader/include ${_launchcore_fake_hal})
+  target_compile_definitions(test_sha256_context_release PRIVATE
+    LAUNCHCORE_STM32_HAL_HEADER="fake_stm32_hal.h" FAKE_HAL_NEW_API=0 LAUNCHCORE_STORAGE_MOCK_FALLBACK)
+  add_test(NAME sha256_context_release COMMAND test_sha256_context_release)
+
   # Unit assertions contain executable test operations. Release's NDEBUG must
   # never turn those checks/calls into a successful no-op. Keep production
   # libraries and example/firmware targets on their original profile flags.
@@ -276,7 +288,7 @@ if(BUILD_TESTING)
       test_persist test_persist_strict test_persist_strict_write test_recovery
       test_single_slot_install test_delta_update test_storage_route test_storage_lazy_erase
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
-      test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock)
+      test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)

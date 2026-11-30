@@ -174,6 +174,7 @@ on every path including HAL failures. Both are weak no-ops; an RTOS
 application that hashes from more than one thread overrides them with a mutex
 (make them no-ops before the scheduler starts and in interrupt context). Rules:
 always pair each init with exactly one final on the same thread, and never
-start a second digest before finishing the first. The H7-Prototype names
+start a second digest before finishing the first. LaunchCore's own callers
+call final on their error paths too. The H7-Prototype names
 `board_sha256_lock/unlock` are kept with `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT=1`;
 new ports should override the `launchcore_` names.

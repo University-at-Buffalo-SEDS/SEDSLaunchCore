@@ -35,6 +35,7 @@ static delta_io_status_t stored_hash(uint32_t address, uint32_t size, uint8_t ha
     while (size != 0u) {
         uint32_t count = size < sizeof(chunk) ? size : sizeof(chunk);
         if (launchcore_storage_driver()->read(address, chunk, count) != LAUNCHCORE_STORAGE_OK) {
+            launchcore_sha256_final(&ctx, hash); /* releases a hardware SHA-256 backend */
             return DELTA_IO_STORAGE;
         }
         launchcore_sha256_update(&ctx, chunk, count);

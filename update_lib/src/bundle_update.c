@@ -23,16 +23,19 @@ static bool validate_bootloader_artifact(const launchcore_bundle_header_t *bundl
     uint32_t crc32 = 0u;
     uint32_t remaining = bundle->bootloader_size;
     uint32_t address = state.base + bundle->bootloader_offset;
+    uint8_t hash[32];
     launchcore_sha256_init(&sha256);
     while (remaining > 0u) {
         uint32_t size = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
-        if (launchcore_storage_driver()->read(address, chunk, size) != LAUNCHCORE_STORAGE_OK) return false;
+        if (launchcore_storage_driver()->read(address, chunk, size) != LAUNCHCORE_STORAGE_OK) {
+            launchcore_sha256_final(&sha256, hash); /* releases a hardware SHA-256 backend */
+            return false;
+        }
         crc32 = launchcore_crc32_update(crc32, chunk, size);
         launchcore_sha256_update(&sha256, chunk, size);
         address += size;
         remaining -= size;
     }
-    uint8_t hash[32];
     launchcore_sha256_final(&sha256, hash);
     return crc32 == bundle->bootloader_crc32 &&
         memcmp(hash, bundle->bootloader_sha256, sizeof(hash)) == 0;
