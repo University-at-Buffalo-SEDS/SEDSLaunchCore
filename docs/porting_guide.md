@@ -87,6 +87,56 @@ bootloader size, and `${LAYOUT_PREFIX}_SLOT_A_BASE`, `_SLOT_A_SIZE`, and
 `BOOTLOADER_RAM`, `FIRMWARE_FLASH`, and `FIRMWARE_RAM`, so GNU ld's
 `--print-memory-usage` output identifies each image.
 
+### Per-slot application scripts with several RAM regions
+
+Execute-in-place and internal-flash applications run where they were linked,
+and the bootloader refuses an image whose `slot_base_addr` is not the slot it
+occupies. A board that boots from both slots therefore links the application
+once per slot. `launchcore_generate_slot_linker_scripts()` writes one script per
+slot from `cmake/linker_application_slot.ld.in`, with any number of named RAM
+regions. The H7-Prototype layout (HyperFlash XIP slots, 0x400 header) is:
+
+```cmake
+launchcore_generate_slot_linker_scripts(
+  BSP_CONFIG "${CMAKE_SOURCE_DIR}/Bootloader/board_config.h"
+  LAYOUT_PREFIX BOARD
+  OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/linker"
+  SLOTS A B
+  CPU cortex-m7
+  REGIONS "ITCM:rwx:0x00000000:64K" "DTCM:rw:0x20000000:128K"
+          "AXI:rw:0x24000000:320K" "SRAM12:rw:0x30000000:32K"
+          "HYPERRAM:rw:0x70000000:64M"
+  DATA_REGION AXI STACK_REGION DTCM
+  ITCM_REGION ITCM ITCM_RESERVE 0x100 DTCM_REGION DTCM
+  DMA_REGION SRAM12 EXT_RAM_REGION HYPERRAM
+  BOOT_INFO_REGION DTCM
+  HEAP_SIZE 0 STACK_SIZE 0x4000
+  SECTIONS_INCLUDE "${CMAKE_SOURCE_DIR}/cmake/linker/h7_extra_sections.ld"
+  OUT_APPLICATION_SCRIPTS H7_APP_LINKER)   # also sets H7_APP_LINKER_A/_B
+target_link_options(app_slot_a PRIVATE -T "${H7_APP_LINKER_A}")
+target_link_options(app_slot_b PRIVATE -T "${H7_APP_LINKER_B}")
+```
+
+Slot `<S>` comes from `<prefix>_SLOT_<S>_BASE` and `_SLOT_<S>_SIZE`. The header
+size (the vector table's offset in the slot) is `HEADER_SIZE`, else
+`<prefix>_IMAGE_HEADER_BYTES`, else `<prefix>_VECTOR_TABLE - <prefix>_SLOT_A_BASE`,
+else the CPU default from `launchcore_get_default_image_header_size()` (0x400
+for `cortex-m7`, 0x200 otherwise). Any `<prefix>_VECTOR_TABLE` (slot A) or
+`<prefix>_SLOT_<S>_VECTOR_TABLE` the BSP defines must agree with it, and the
+vector table must meet `VECTOR_ALIGNMENT` (default: the CPU's header size).
+Without `REGIONS` the single region `FIRMWARE_RAM` covers
+`LAUNCHCORE_INTERNAL_SRAM_BASE/SIZE`. `OUT_HEADER_SIZE` and `OUT_VECTOR_TABLES`
+return the values to pass to `tools/mkimage.py`; `OUT_BOOTLOADER_SCRIPT` also
+generates the bootloader script with its SRAM kept clear of the boot-info
+block. Placement of each optional section, and what happens when its region is
+not given, is listed in `docs/memory_maps.md`. `SECTIONS_INCLUDE` files are
+pulled into `SECTIONS` with `INCLUDE` for board-only output sections (H7's
+`.ext_heap` and `.capture_ring`); add them to the target's `LINK_DEPENDS`.
+
+`launchcore_generate_linker_scripts()` also accepts `CPU`, which only changes
+the default `VECTOR_ALIGNMENT` (0x400 for `cortex-m7`); its outputs are
+otherwise unchanged.
+
 `launchcore_add_memory_report()` adds a post-link report with Bootloader,
 Firmware, and Peak image RAM rows followed by separately labeled Bootloader,
 Firmware, and Total flash rows. Values retain exact bytes and also include

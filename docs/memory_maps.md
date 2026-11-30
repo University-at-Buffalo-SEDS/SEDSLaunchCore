@@ -36,6 +36,42 @@ requirements, but cannot guarantee that arbitrary firmware pairs fit. An
 ineffective delta must use a full-image staging or recovery path supported by
 that board.
 
+## Application RAM regions and sections
+
+`launchcore_generate_slot_linker_scripts()` (see `docs/porting_guide.md`)
+links the application for each slot: `FIRMWARE_FLASH` starts at the slot's
+vector table (slot base + image header) and every loadable byte, including the
+initial images of ITCM code and DTCM data, has its load address inside the
+slot. RAM sections go to named regions:
+
+| Output section | Input sections | Region argument | Without the region |
+| --- | --- | --- | --- |
+| `.isr_vector`, `.text`, `.rodata`, arrays | usual | slot | - |
+| `.itcm_text` | `.itcm_text*` | `ITCM_REGION` (+ `ITCM_RESERVE` bytes at its start) | folded into `.text` |
+| `.data`, `.tdata`, `.tbss`, `.bss`, heap | usual, `.RamFunc*` | `DATA_REGION` | required with several regions |
+| `.dtcm_data` | `.dtcm`, `.dtcm.*`, `.dtcm_data*` | `DTCM_REGION` | folded into `.data` |
+| `.dtcm_bss` (NOLOAD) | `.dtcm_bss*` | `DTCM_REGION` | folded into `.bss` |
+| `.dma_nocache` (NOLOAD) | `.dma_nocache*`, `.dma_buffer*` | `DMA_REGION` | link fails if not empty |
+| `.ext_ram` (NOLOAD) | `.ext_ram*`, `.ext_bss*` | `EXT_RAM_REGION` | link fails if not empty |
+| `._msp_stack` (NOLOAD) | reservation | `STACK_REGION` | stack shares `DATA_REGION` |
+| `.launchcore_boot_info` (NOLOAD) | reservation | `BOOT_INFO_REGION` / `BOOT_INFO_ADDRESS` | not emitted |
+
+Startup code copies `__itcm_load` to `__itcm_start..__itcm_end` and
+`__dtcm_data_load` to `__dtcm_data_start..__dtcm_data_end`, zeroes
+`__dtcm_bss_start..__dtcm_bss_end` and `__dma_nocache_start..__dma_nocache_end`,
+and zeroes `__ext_ram_start..__ext_ram_end` only once the external RAM is known
+to work. H7-Prototype's names `__dma_buffer_*` and `__ext_bss_*` are provided
+as aliases, and `__Vectors` marks the vector table. `_estack` is the top of
+`STACK_REGION`. The DMA region must be mapped non-cacheable by the MPU.
+
+The boot-info block (`docs/boot_info.md`) is carved out of the first or last
+`BOOT_INFO_SIZE` bytes (default 128) of its region into a separate
+`LAUNCHCORE_BOOT_INFO` memory region, so nothing else in the application can
+overlap it; the H7 default is the first 128 bytes of DTCM at 0x20000000. When
+the block sits at the start or end of the internal SRAM, the generated
+bootloader script shrinks `BOOTLOADER_RAM` by the same amount; a block in the
+middle of the bootloader's SRAM is refused.
+
 ## Persistent application data
 
 Persistent variables must occupy a dedicated flash partition outside the
