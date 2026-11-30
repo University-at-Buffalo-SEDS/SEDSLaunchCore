@@ -343,6 +343,28 @@ if(BUILD_TESTING)
   add_executable(test_xip_flash_writer tests/unit/test_xip_flash_writer.c)
   target_include_directories(test_xip_flash_writer PRIVATE update_lib/include bootloader/include)
   add_test(NAME xip_flash_writer COMMAND test_xip_flash_writer)
+  # Optional drivers (bootloader/drivers): portable logic against fakes.
+  add_executable(test_hyperbus tests/unit/test_hyperbus.c
+    bootloader/drivers/hyperbus/hyperbus_flash.c
+    bootloader/drivers/hyperbus/hyperbus_ram.c
+    bootloader/drivers/hyperbus/hyperflash_storage.c)
+  target_include_directories(test_hyperbus PRIVATE bootloader/include)
+  add_test(NAME hyperbus COMMAND test_hyperbus)
+
+  add_executable(test_stm32h7_flash tests/unit/test_stm32h7_flash.c
+    bootloader/drivers/stm32h7/stm32h7_flash_storage.c)
+  target_include_directories(test_stm32h7_flash PRIVATE bootloader/include)
+  add_test(NAME stm32h7_flash COMMAND test_stm32h7_flash)
+
+  add_executable(test_selfupdate tests/unit/test_selfupdate.c
+    bootloader/drivers/common/selfupdate.c bootloader/src/crc32.c)
+  target_include_directories(test_selfupdate PRIVATE bootloader/include)
+  add_test(NAME selfupdate COMMAND test_selfupdate)
+
+  add_executable(test_cortex_m_helpers tests/unit/test_cortex_m_helpers.c
+    bootloader/drivers/cortex_m/dwt_tick.c bootloader/drivers/cortex_m/cortex_m7_cache.c)
+  target_include_directories(test_cortex_m_helpers PRIVATE bootloader/include)
+  add_test(NAME cortex_m_helpers COMMAND test_cortex_m_helpers)
 
   # Unit assertions contain executable test operations. Release's NDEBUG must
   # never turn those checks/calls into a successful no-op. Keep production
@@ -355,7 +377,8 @@ if(BUILD_TESTING)
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
       test_hmac_sha256 test_bootloader_signature_hmac_enabled test_bootloader_signature_hmac_default
-      test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word)
+      test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word
+      test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)
