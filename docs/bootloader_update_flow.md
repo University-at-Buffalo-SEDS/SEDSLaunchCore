@@ -79,3 +79,12 @@ tools/sign_bootloader.py verify --key-file ~/keys/board_bootloader.key \
 Raise `LAUNCHCORE_BOOTLOADER_VERSION` in the new bootloader and pass the same
 number as `--bootloader-version`; a bundle only installs a strictly newer
 bootloader.
+On a single-bank part (staging and bootloader in the same flash bank, e.g.
+STM32H72x/73x) the bootloader cannot execute from the bank while erasing it.
+`bootloader/drivers/common/selfupdate.c` with
+`bootloader/drivers/stm32h7/stm32h7_selfupdate.c` copies the staged image to
+RAM, re-checks the copy's CRC-32 against staging, then erases and programs the
+bootloader sector from RAM-resident code with interrupts masked, verifies, and
+resets without returning to flash. The new bootloader then performs step 7 on
+its own (its version equals the bundle's). Place `.RamFunc*` in RAM in the
+bootloader linker script. Details: `docs/stm32h7_hyperbus.md`.

@@ -64,9 +64,25 @@ For a new board, start from one of the built-in basic BSP templates in
 - `stm32u7_internal_basic`
 - `stm32u7_external_basic`
 
-These templates are intentionally not board examples. They are family/layout
+Except for `stm32h7_external_basic`, these templates are intentionally not board examples. They are family/layout
 starting points with placeholder flash drivers, conservative vector validation,
 and linker memory regions that must be adjusted for the exact part number.
+
+## Optional drivers
+
+`bootloader/drivers` holds opt-in drivers that a board lists explicitly next to
+the core sources (nothing is compiled otherwise):
+
+- `hyperbus/` HyperFlash/HyperRAM protocol over `hb_port_*` hooks, and a
+  blocking HyperFlash storage backend;
+- `stm32h7/` STM32H7 OCTOSPI port, internal-flash storage backend, single-bank
+  bootloader self-update, optional HAL clock setup;
+- `cortex_m/` DWT millisecond tick and Cortex-M7 cache/MPU teardown;
+- `common/` portable self-update sequencing.
+
+Headers are under `launchcore/drivers/`. The storage backends are plain
+`launchcore_storage_driver_t` objects that a board composes by address range.
+`docs/stm32h7_hyperbus.md` describes them and what stays board specific.
 
 ## Generated GNU linker scripts
 

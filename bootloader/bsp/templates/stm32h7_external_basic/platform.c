@@ -1,24 +1,212 @@
+/*
+ * LaunchCore platform port for the STM32H7 HyperBus template, upstreamed from
+ * H7-Prototype Bootloader/platform.c.
+ *
+ * Register code is compiled only when LAUNCHCORE_STM32H7_HW is set (the
+ * template's board_sources.cmake sets it for firmware builds given the CMSIS
+ * device headers). Host builds compile the same flow against the null
+ * HyperBus port and internal-flash ops, so the template keeps building and
+ * its storage reports no device.
+ *
+ * Board-specific pieces are weak hooks (override them in the board port):
+ *   launchcore_board_clock_init()            PWR/clock tree (see stm32h7_clock.h)
+ *   launchcore_board_memory_reset_release()  FLASH_RESET#/RAM_RESET# (H7: PF14/PD13)
+ *   launchcore_board_hyperflash_controller_init() / ..._hyperram_... (external_ram.c)
+ *                                            OCTOSPI clock, OCTOSPIM port, DCRx, pins
+ *   launchcore_board_recovery_requested()    recovery entry policy (H7: UART window)
+ *   launchcore_board_recovery_deinit()       release the recovery transport
+ *   launchcore_board_publish_boot_facts()    application hand-off (boot-info writer)
+ */
 #include "board_config.h"
+#include "launchcore/drivers/app_vector.h"
+#include "launchcore/drivers/cortex_m7_cache.h"
+#include "launchcore/drivers/cortex_m_dwt.h"
+#include "launchcore/drivers/hyperbus.h"
+#include "launchcore/drivers/hyperbus_boot_facts.h"
 #include "launchcore/platform.h"
 #include "launchcore/storage.h"
 
-extern const launchcore_storage_driver_t launchcore_board_storage_driver;
+#if defined(LAUNCHCORE_STM32H7_HW) && LAUNCHCORE_STM32H7_HW
+#include "launchcore/drivers/stm32h7_selfupdate.h"
+#include "stm32h7xx.h"
+#define H7_HW 1
+#else
+#define H7_HW 0
+#endif
 
-void platform_early_init(void) { launchcore_storage_set_driver(&launchcore_board_storage_driver); }
-void platform_clock_init(void) {}
-void platform_external_ram_init(void) {}
-void platform_external_flash_init(void) {}
-void platform_deinit_before_jump(void) {}
-bool platform_recovery_requested(void) { return false; }
-void platform_system_reset(void) {}
-uint32_t platform_get_reset_reason(void) { return 0u; }
-void platform_feed_watchdog(void) {}
+extern const launchcore_storage_driver_t launchcore_board_storage_driver;
+bool launchcore_template_hyperram_init(void);
+
+/* Until the CMSIS system file (system_stm32h7xx.c) is linked: HSI 64 MHz. */
+__attribute__((weak)) uint32_t SystemCoreClock = 64000000u;
+
+static uint32_t s_reset_reason;
+
+/* ------------------------------------------------------------------ board hooks */
+
+__attribute__((weak)) void launchcore_board_clock_init(void)
+{
+    /* Stay on HSI: HyperBus timing is in clocks, so it still works slowly.
+     * The H7 Prototype calls launchcore_stm32h7_clock_init() with
+     * LAUNCHCORE_STM32H7_CLOCK_H7_PROTOTYPE here. */
+}
+
+__attribute__((weak)) void launchcore_board_memory_reset_release(void)
+{
+#if H7_HW
+    /* H7 Prototype: FLASH_RESET# (PF14) and RAM_RESET# (PD13) have no external
+     * pull-ups: drive them high (push-pull, no pull, low speed) before talking
+     * to either device. */
+    RCC->AHB4ENR |= RCC_AHB4ENR_GPIOFEN | RCC_AHB4ENR_GPIODEN;
+    (void)RCC->AHB4ENR;
+    GPIOF->BSRR = 1u << 14;
+    GPIOD->BSRR = 1u << 13;
+    GPIOF->OSPEEDR &= ~(3u << (14u * 2u));
+    GPIOD->OSPEEDR &= ~(3u << (13u * 2u));
+    GPIOF->OTYPER &= ~(1u << 14);
+    GPIOD->OTYPER &= ~(1u << 13);
+    GPIOF->PUPDR &= ~(3u << (14u * 2u));
+    GPIOD->PUPDR &= ~(3u << (13u * 2u));
+    GPIOF->MODER = (GPIOF->MODER & ~(3u << (14u * 2u))) | (1u << (14u * 2u));
+    GPIOD->MODER = (GPIOD->MODER & ~(3u << (13u * 2u))) | (1u << (13u * 2u));
+#endif
+}
+
+__attribute__((weak)) bool launchcore_board_hyperflash_controller_init(void)
+{
+    /* H7 Prototype: CubeMX MX_OCTOSPI1_Init() (OCTOSPI1/Port1, HyperBus, 52 MHz). */
+    return false;
+}
+
+__attribute__((weak)) bool launchcore_board_recovery_requested(void)
+{
+    return false;
+}
+
+__attribute__((weak)) void launchcore_board_recovery_deinit(void) {}
+
+__attribute__((weak)) void launchcore_board_publish_boot_facts(const launchcore_hyperbus_boot_facts_t *facts)
+{
+    (void)facts;
+}
+
+void launchcore_template_feed_watchdog(void)
+{
+    platform_feed_watchdog();
+}
+
+/* ------------------------------------------------------------------ hooks */
+
+void platform_early_init(void)
+{
+    platform_feed_watchdog();
+    launchcore_dwt_init(); /* HyperBus timeouts and the millisecond tick */
+#if H7_HW
+    s_reset_reason = RCC->RSR;
+#endif
+    launchcore_storage_set_driver(&launchcore_board_storage_driver);
+}
+
+void platform_clock_init(void)
+{
+    launchcore_board_clock_init();
+}
+
+void platform_external_ram_init(void)
+{
+    launchcore_board_memory_reset_release();
+    /* tRH: both parts need well under 1 ms after RESET# rises. */
+    launchcore_dwt_delay_ms(2u, SystemCoreClock);
+    (void)launchcore_template_hyperram_init();
+}
+
+void platform_external_flash_init(void)
+{
+    static const hb_flash_params_t params = HB_FLASH_PARAMS_S26HL512T;
+    if (!launchcore_board_hyperflash_controller_init()) return;
+    if (hb_flash_probe(&params) == HB_OK) hb_flash_enter_mmap();
+}
+
+void platform_deinit_before_jump(void)
+{
+    platform_feed_watchdog();
+    launchcore_board_recovery_deinit();
+    if (g_hb_ram.ok) hb_ram_enter_mmap();
+    if (g_hb_flash.probed) hb_flash_enter_mmap();
+    launchcore_hyperbus_boot_facts_t facts;
+    launchcore_hyperbus_collect_facts(&facts, s_reset_reason);
+    launchcore_board_publish_boot_facts(&facts);
+    launchcore_cortex_m7_prepare_jump();
+}
+
+void platform_system_reset(void)
+{
+#if H7_HW
+    NVIC_SystemReset();
+#endif
+    for (;;) {
+    }
+}
+
+uint32_t platform_get_reset_reason(void)
+{
+    return s_reset_reason;
+}
+
+void platform_feed_watchdog(void)
+{
+#if H7_HW
+    /* Harmless when IWDG1 has never been started (the application starts it). */
+    IWDG1->KR = 0xAAAAu;
+#endif
+}
+
+static const launchcore_app_slot_t s_slots[] = {
+    {BOARD_VECTOR_TABLE, BOARD_SLOT_A_BASE, BOARD_SLOT_A_SIZE},
+    {BOARD_SLOT_B_VECTOR_TABLE, BOARD_SLOT_B_BASE, BOARD_SLOT_B_SIZE},
+};
+
+static const launchcore_region_t s_app_stack[] = {
+    {BOARD_DTCM_BASE, BOARD_DTCM_SIZE},
+    {LAUNCHCORE_INTERNAL_SRAM_BASE, LAUNCHCORE_INTERNAL_SRAM_SIZE},
+};
 
 bool platform_validate_app_vector(uint32_t vector_table_addr, uint32_t stack_pointer, uint32_t reset_handler)
 {
-    bool vector_ok = vector_table_addr >= 0x90000200u && vector_table_addr < 0x90F00000u;
-    bool stack_ok = stack_pointer >= LAUNCHCORE_INTERNAL_SRAM_BASE &&
-                    stack_pointer < LAUNCHCORE_INTERNAL_SRAM_BASE + LAUNCHCORE_INTERNAL_SRAM_SIZE;
-    bool reset_ok = reset_handler >= 0x90000200u && reset_handler < 0x90F00000u && (reset_handler & 1u) != 0u;
-    return vector_ok && stack_ok && reset_ok;
+    return launchcore_app_vector_ok(s_slots, 2u, s_app_stack, 2u, vector_table_addr, stack_pointer,
+                                    reset_handler);
+}
+
+bool platform_recovery_requested(void)
+{
+    return launchcore_board_recovery_requested();
+}
+
+/* ------------------------------------------------------------------ bootloader self-update */
+/* platform_verify_bootloader_signature() is left to the board (the core's
+ * weak default refuses every bundle). */
+
+bool platform_flash_bootloader_image(uint32_t source_addr, uint32_t image_size)
+{
+#if H7_HW
+    /* Staging and sector 0 share the single flash bank: the image is copied to
+     * RAM and sector 0 is rewritten from RAM with interrupts masked. */
+    static uint32_t s_new_bootloader[LAUNCHCORE_BOOTLOADER_SIZE / 4u] __attribute__((aligned(32)));
+    static const launchcore_region_t boot_stack[] = {
+        {LAUNCHCORE_INTERNAL_SRAM_BASE, LAUNCHCORE_INTERNAL_SRAM_SIZE},
+    };
+    const launchcore_stm32h7_selfupdate_config_t cfg = {
+        .staging = {BOARD_BOOTLOADER_STAGING_BASE, BOARD_BOOTLOADER_STAGING_SIZE},
+        .bootloader = {LAUNCHCORE_INTERNAL_FLASH_BASE, LAUNCHCORE_BOOTLOADER_SIZE},
+        .stack = boot_stack,
+        .stack_count = 1u,
+        .buffer = s_new_bootloader,
+        .attempts = 1u,
+    };
+    return launchcore_stm32h7_flash_bootloader_image(&cfg, source_addr, image_size);
+#else
+    (void)source_addr;
+    (void)image_size;
+    return false;
+#endif
 }

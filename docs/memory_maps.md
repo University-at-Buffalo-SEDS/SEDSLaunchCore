@@ -4,6 +4,26 @@ The external-flash example uses internal flash for the bootloader and QSPI NOR
 for Slot A, Slot B, assets, and redundant metadata. The internal-flash example
 uses internal flash for all regions when capacity permits.
 
+## STM32H7 + HyperBus (stm32h7_external_basic)
+
+| Region | Address | Size | Device |
+| --- | --- | --- | --- |
+| bootloader | 0x08000000 | 128 KiB | internal sector 0 |
+| metadata copy 0 | 0x08020000 | 128 KiB | internal sector 1 |
+| metadata copy 1 | 0x08040000 | 128 KiB | internal sector 2 |
+| persistent store | 0x08060000 | 256 KiB | internal sectors 3-4 |
+| bootloader staging | 0x080A0000 | 128 KiB | internal sector 5 |
+| reserved | 0x080C0000 | 256 KiB | internal sectors 6-7 |
+| guard | 0x90000000 | 256 KiB | HyperFlash (never written) |
+| slot A | 0x90040000 | 16 MiB | HyperFlash, vector table at +0x400 |
+| slot B | 0x91040000 | 16 MiB | HyperFlash, vector table at +0x400 |
+| HyperRAM | 0x70000000 | 64 MiB | memory mapped by the bootloader |
+
+Both slots execute in place and are linked per slot. The 0x400 header keeps the
+vector table aligned for a Cortex-M7 with more than 128 vectors. Metadata and
+the persistent store stay in internal flash so the running application never
+programs the HyperFlash it executes from, except the inactive slot.
+
 ## Capacity modes
 
 Conventional A/B requires both slots to hold a complete packaged application.

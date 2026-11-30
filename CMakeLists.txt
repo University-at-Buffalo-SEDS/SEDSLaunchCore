@@ -107,11 +107,22 @@ foreach(optional_source storage_qspi.c storage_ospi.c storage_spi.c storage_exte
   endif()
 endforeach()
 
+# Optional per-board fragment for ports built from bootloader/drivers: it may
+# append to LAUNCHCORE_BOARD_SOURCES / LAUNCHCORE_BOARD_STORAGE_SOURCES and set
+# LAUNCHCORE_BOARD_INCLUDE_DIRS / LAUNCHCORE_BOARD_DEFINITIONS.
+set(LAUNCHCORE_BOARD_INCLUDE_DIRS)
+set(LAUNCHCORE_BOARD_DEFINITIONS)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${LAUNCHCORE_BOARD_DIR}/board_sources.cmake)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/${LAUNCHCORE_BOARD_DIR}/board_sources.cmake)
+endif()
+
 add_executable(launchcore_memory_map EXCLUDE_FROM_ALL
   tools/print_memory_map.c
   ${LAUNCHCORE_BOARD_STORAGE_SOURCES}
 )
-target_include_directories(launchcore_memory_map PRIVATE bootloader/include ${LAUNCHCORE_BOARD_DIR})
+target_include_directories(launchcore_memory_map PRIVATE bootloader/include ${LAUNCHCORE_BOARD_DIR}
+  ${LAUNCHCORE_BOARD_INCLUDE_DIRS})
+target_compile_definitions(launchcore_memory_map PRIVATE ${LAUNCHCORE_BOARD_DEFINITIONS})
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
   include(cmake/launchcore_stm32.cmake)
@@ -126,7 +137,9 @@ add_executable(launchcore_bootloader.elf
 target_include_directories(launchcore_bootloader.elf PRIVATE
   bootloader/include
   ${LAUNCHCORE_BOARD_DIR}
+  ${LAUNCHCORE_BOARD_INCLUDE_DIRS}
 )
+target_compile_definitions(launchcore_bootloader.elf PRIVATE ${LAUNCHCORE_BOARD_DEFINITIONS})
 target_link_libraries(launchcore_bootloader.elf PRIVATE launchcore_core)
 if(LAUNCHCORE_BOOTLOADER_SIGNATURE STREQUAL "hmac_sha256")
   target_sources(launchcore_bootloader.elf PRIVATE ${LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC_SOURCE})

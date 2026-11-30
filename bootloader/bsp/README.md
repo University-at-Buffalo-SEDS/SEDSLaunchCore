@@ -35,3 +35,16 @@ Template inventory:
 Before using one on hardware, fill in the exact flash programming operations,
 clock setup, recovery-button policy, system reset, watchdog feed, and linker
 memory sizes for the target part and board.
+
+`stm32h7_external_basic` is the exception: it is a working STM32H7 +
+HyperFlash/HyperRAM port built on the optional drivers in `bootloader/drivers`
+(register-level OCTOSPI HyperBus, internal-flash backend, single-bank
+bootloader self-update), with the H7 Prototype memory map as defaults. Only the
+board pieces (clock tree, OCTOSPI pins/controller init, memory reset lines,
+recovery policy, bootloader signature) are weak hooks. Its
+`board_sources.cmake` adds the driver sources; a template or board directory may
+provide such a file to append to `LAUNCHCORE_BOARD_SOURCES`,
+`LAUNCHCORE_BOARD_STORAGE_SOURCES`, `LAUNCHCORE_BOARD_INCLUDE_DIRS` and
+`LAUNCHCORE_BOARD_DEFINITIONS`. Host builds use the null HyperBus port; pass
+`-DLAUNCHCORE_STM32H7_CMSIS_INCLUDE_DIRS=...` with the ARM toolchain for the
+register code. See `docs/stm32h7_hyperbus.md`.
