@@ -159,6 +159,7 @@ int launchcore_xip_flash_program(uint32_t offset, const void *data, uint32_t len
      * mode is off, and the final ECC unit is padded with 0xFF. */
     uint8_t buf[LAUNCHCORE_XIP_MAX_PAGE_BYTES] __attribute__((aligned(4)));
     const uint32_t padded = (len + s_cfg.ecc_unit_bytes - 1u) & ~(s_cfg.ecc_unit_bytes - 1u);
+    if (padded > sizeof(buf)) return -1;
     memset(buf, 0xFF, padded);
     memcpy(buf, data, len);
     const launchcore_xip_status_t st = itcm_program(offset, buf, padded);
