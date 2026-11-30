@@ -7,6 +7,9 @@
 #     (HYPERBUS), compiled with -fno-builtin -fno-tree-loop-distribute-patterns
 #     so GCC never turns a RAM-resident loop into a libc call.
 #
+#   launchcore_add_system_xip(<target>)
+#     Adds update_lib/src/system_xip.c (SystemInit for XIP applications).
+#
 #   launchcore_check_section_isolation(<target>
 #       SECTIONS <section>... [FORBID <lo-hi>...] [SELF_CONTAINED]
 #       [REQUIRE_SYMBOLS <name>...] [ALLOW_SYMBOLS <name>...]
@@ -14,7 +17,6 @@
 #       [OBJDUMP <path>])
 #     Post-link step running tools/check_section_isolation.py on <target>;
 #     the build fails if a checked section can reach a forbidden range.
-
 
 get_filename_component(_LAUNCHCORE_XIP_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
@@ -34,6 +36,10 @@ function(launchcore_add_xip_flash_writer target)
     "${_LAUNCHCORE_XIP_ROOT}/bootloader/include")
   set_source_files_properties(${_sources} TARGET_DIRECTORY ${target}
     PROPERTIES COMPILE_OPTIONS "-fno-builtin;-fno-tree-loop-distribute-patterns")
+endfunction()
+
+function(launchcore_add_system_xip target)
+  target_sources(${target} PRIVATE "${_LAUNCHCORE_XIP_ROOT}/update_lib/src/system_xip.c")
 endfunction()
 
 function(launchcore_check_section_isolation target)
