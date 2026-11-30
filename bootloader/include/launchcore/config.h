@@ -30,6 +30,7 @@
 #ifndef LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS
 #define LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS 256u
 #endif
+
 /* --- Optional STM32 HAL SHA-256 backend (bootloader/src/sha256_stm32_hal.c).
  * Unused by the default software backend. */
 
@@ -52,4 +53,24 @@
  * board's launchcore_bootloader_signing_key(). */
 #ifndef LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC
 #define LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC 0
+#endif
+
+/* Bootloader-to-application boot-info block (docs/boot_info.md). When 1, the
+ * bootloader writes launchcore_boot_info_t just before the jump; compile
+ * bootloader/src/boot_info.c and reserve the block in both linker scripts. */
+#ifndef LAUNCHCORE_BOOT_INFO_ENABLE
+#define LAUNCHCORE_BOOT_INFO_ENABLE 0
+#endif
+
+/* When 1, the bootloader calls platform_boot_info_fill() so the board can add
+ * external-memory status and board-specific data before the block is sealed. */
+#ifndef LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK
+#define LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK 0
+#endif
+
+/* Bytes reserved for the block (the linker generators' BOOT_INFO_SIZE). Its
+ * location is the linker symbol __launchcore_boot_info_start unless the board
+ * defines LAUNCHCORE_BOOT_INFO_ADDR (e.g. 0x20000000u for H7 DTCM). */
+#ifndef LAUNCHCORE_BOOT_INFO_REGION_SIZE
+#define LAUNCHCORE_BOOT_INFO_REGION_SIZE 128u
 #endif

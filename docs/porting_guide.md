@@ -178,6 +178,10 @@ path: it silently drops options added upstream.
 | `LAUNCHCORE_SHA256_STM32_HAL_TIMEOUT_MS` | `1000u` | HAL timeout for the optional STM32 HASH SHA-256 backend. |
 | `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT` | `0` | `1`: the default SHA-256 lock hooks forward to `board_sha256_lock/unlock` (H7-Prototype names). |
 | `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC` | `0` | `1`: `bootloader_signature_hmac.c` defines `platform_verify_bootloader_signature` as HMAC-SHA256 (see `docs/bootloader_update_flow.md`). |
+| `LAUNCHCORE_BOOT_INFO_ENABLE` | `0` | Write the boot-info block before the jump (`docs/boot_info.md`); needs `bootloader/src/boot_info.c`. |
+| `LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK` | `0` | Call `platform_boot_info_fill()` to add external-memory status and board data. |
+| `LAUNCHCORE_BOOT_INFO_REGION_SIZE` | `128u` | Bytes reserved for the block; match the linker generator's `BOOT_INFO_SIZE`. |
+| `LAUNCHCORE_BOOT_INFO_ADDR` | unset | Fixed block address; unset uses the linker symbol `__launchcore_boot_info_start`. |
 
 Use the same values in the bootloader and the application build, since both
 read and write the shared metadata.

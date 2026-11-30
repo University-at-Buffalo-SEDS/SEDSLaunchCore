@@ -45,6 +45,7 @@ endif()
 
 add_library(launchcore_core
   bootloader/src/app_install.c
+  bootloader/src/boot_info.c
   bootloader/src/boot_select.c
   bootloader/src/bootloader_update.c
   bootloader/src/bundle.c
@@ -73,6 +74,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
 endif()
 
 add_library(launchcore_update_lib
+  update_lib/src/boot_info_read.c
   update_lib/src/update_begin.c
   update_lib/src/update_write.c
   update_lib/src/update_finish.c
@@ -326,6 +328,12 @@ if(BUILD_TESTING)
   add_test(NAME sign_bootloader_crosscheck
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host/test_sign_bootloader.py"
             "$<TARGET_FILE:hmac_verify_cli>")
+  # Writer and reader compiled into the test, with the board hook enabled.
+  add_executable(test_boot_info tests/unit/test_boot_info.c
+    bootloader/src/boot_info.c update_lib/src/boot_info_read.c)
+  target_compile_definitions(test_boot_info PRIVATE LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK=1)
+  target_link_libraries(test_boot_info PRIVATE launchcore_update_lib)
+  add_test(NAME boot_info COMMAND test_boot_info)
 
   # Unit assertions contain executable test operations. Release's NDEBUG must
   # never turn those checks/calls into a successful no-op. Keep production
@@ -337,7 +345,8 @@ if(BUILD_TESTING)
       test_single_slot_install test_delta_update test_storage_route test_storage_lazy_erase
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
-      test_hmac_sha256 test_bootloader_signature_hmac_enabled test_bootloader_signature_hmac_default)
+      test_hmac_sha256 test_bootloader_signature_hmac_enabled test_bootloader_signature_hmac_default
+      test_boot_info)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)

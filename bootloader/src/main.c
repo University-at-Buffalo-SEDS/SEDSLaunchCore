@@ -1,5 +1,6 @@
 #include "launchcore/boot.h"
 #include "launchcore/bundle.h"
+#include "launchcore/config.h"
 #include "launchcore/delta.h"
 #include "launchcore/image.h"
 #include "launchcore/metadata.h"
@@ -9,6 +10,9 @@
 #include "launchcore/update_status.h"
 #include <stddef.h>
 #include <string.h>
+#if LAUNCHCORE_BOOT_INFO_ENABLE
+#include "launchcore/boot_info.h"
+#endif
 
 static bool reject_pending(launchcore_metadata_t *md, launchcore_slot_id_t slot,
     launchcore_update_reason_t reason)
@@ -99,6 +103,9 @@ int main(void)
         if ((header.image_flags & LAUNCHCORE_IMAGE_FLAG_XIP) != 0u) {
             (void)storage->enable_memory_mapped();
         }
+#if LAUNCHCORE_BOOT_INFO_ENABLE
+        launchcore_boot_info_publish(&md, slot, pending, &header);
+#endif
         launchcore_jump_to_image(header.vector_table_addr);
         break;
     }

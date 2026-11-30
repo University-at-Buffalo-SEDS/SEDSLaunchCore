@@ -237,6 +237,39 @@ message(STATUS "LC_RESULT header=${{HEADER}} vectors=${{VECTORS}} a=${{APP_SCRIP
                 self.assertEqual(int.from_bytes(payload[0:4], "little"), 0x20020000)
                 self.assertEqual(int.from_bytes(payload[4:8], "little"), sym["Reset_Handler"] | 1)
 
+    @unittest.skipUnless(HAVE_ARM, "arm-none-eabi toolchain not on PATH")
+    def test_boot_info_reader_resolves_to_the_reserved_block(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(self.generate_h7(root).returncode, 0)
+            (root / "reader.c").write_text(r"""
+#include "launchcore/boot_info.h"
+extern uint32_t _estack;
+void Reset_Handler(void);
+__attribute__((section(".isr_vector"), used))
+const void *const g_vectors[166] = { &_estack, (void *)Reset_Handler };
+volatile uint32_t g_slot;
+void Reset_Handler(void)
+{
+    launchcore_boot_info_t info;
+    if (launchcore_boot_info_read(&info) == LAUNCHCORE_BOOT_INFO_OK) g_slot = info.booted_slot;
+    for (;;) {}
+}
+""")
+            elf = root / "reader.elf"
+            result = subprocess.run(
+                [GCC, "-mcpu=cortex-m7", "-mthumb", "-Os", "-std=c11", "-ffunction-sections",
+                 "-fdata-sections", "-nostartfiles", "-Wl,--gc-sections", "--specs=nano.specs",
+                 f"-I{ROOT / 'bootloader/include'}", "-T",
+                 str(root / "build/generated/launchcore_application_slotB.ld"),
+                 str(root / "reader.c"), str(ROOT / "update_lib/src/boot_info_read.c"),
+                 str(ROOT / "bootloader/src/crc32.c"), "-o", str(elf)],
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            sym = symbols(elf)
+            self.assertEqual(sym["__launchcore_boot_info_start"], 0x20000000)
+            self.assertIn("launchcore_boot_info_parse", sym)
+
     def test_slot_vector_table_must_match_header_size(self):
         with tempfile.TemporaryDirectory() as directory:
             result = self.generate_h7(Path(directory), slot_b_vector="0x91040200u")
