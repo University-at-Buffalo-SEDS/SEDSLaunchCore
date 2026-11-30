@@ -110,7 +110,7 @@ The device hooks use the HyperFlash status layout (`LAUNCHCORE_XIP_SR_DRB`,
 `_ESSB`, `_ESB`, `_SLSB`, ...), and `launchcore_xip_status_t` has the same
 numbering as the H7 driver's `hb_status_t`. `xip_flash_hyperbus.c` binds the
 hooks to a driver with the `hb_flash_*` interface. It includes
-`LAUNCHCORE_XIP_HYPERBUS_HEADER` (default `"hyperbus.h"`) and checks at
+`LAUNCHCORE_XIP_HYPERBUS_HEADER` (default `"launchcore/drivers/hyperbus.h"`, the driver in `bootloader/drivers/hyperbus/`) and checks at
 compile time that the status codes and bits match. Compile the driver with its
 `HB_FASTCODE` defined to the same section, for example
 `HB_FASTCODE=__attribute__((section(".itcm_text"),noinline))`.

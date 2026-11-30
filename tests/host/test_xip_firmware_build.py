@@ -129,6 +129,25 @@ HB_FASTCODE hb_status_t hb_flash_program_page(uint32_t o, const uint8_t *d, uint
 """
 
 FASTCODE_DEF = '-DHB_FASTCODE=__attribute__((section(".itcm_text"),noinline))'
+LOCAL_HEADER_DEF = '-DLAUNCHCORE_XIP_HYPERBUS_HEADER="hyperbus.h"'
+
+# Register-like hb_port_* hooks for LaunchCore's own HyperBus driver
+# (bootloader/drivers/hyperbus/hyperbus_flash.c): the hooks the driver reaches
+# from HB_FASTCODE code are HB_FASTCODE too, as in hyperbus_stm32h7.c.
+FAKE_PORT = r"""
+#include "launchcore/drivers/hyperbus.h"
+static volatile uint32_t *const r = (volatile uint32_t *)0x52005000u;
+HB_FASTCODE void hb_port_flash_write(uint32_t a, const uint8_t *d, uint32_t n) { r[0] = a; while (n--) r[1] = *d++; }
+HB_FASTCODE void hb_port_flash_read(uint32_t a, uint8_t *d, uint32_t n) { r[0] = a; while (n--) *d++ = (uint8_t)r[1]; }
+uint32_t hb_port_flash_set_latency(uint8_t tacc, uint8_t trwr, bool v) { return ((uint32_t)trwr << 16) | ((uint32_t)tacc << 8) | (v ? 0u : 1u); }
+HB_FASTCODE void hb_port_flash_enter_mmap(void) { r[2] = 3u; }
+HB_FASTCODE void hb_port_flash_exit_mmap(void) { r[2] = 0u; }
+HB_FASTCODE bool hb_port_flash_is_mmap(void) { return r[2] == 3u; }
+void hb_port_flash_mapped_read(uint32_t o, void *d, uint32_t n) { (void)o; (void)d; (void)n; }
+HB_FASTCODE uint32_t hb_port_cycles(void) { return r[3]; }
+HB_FASTCODE uint32_t hb_port_cycles_per_us(void) { return 550u; }
+void hb_port_cycle_counter_init(void) {}
+"""
 
 
 def link(tmp_path: Path, sources, opt="-O2", extra_regions=True, defines=()):
@@ -176,15 +195,31 @@ def test_hyperbus_binding_is_isolated(tmp_path):
     elf = link(tmp_path, [write(tmp_path, "main.c", MAIN), write(tmp_path, "hyperbus.c", HYPERBUS_C),
                           src / "xip_flash_writer.c", src / "xip_flash_writer_cortexm.c",
                           src / "xip_flash_hyperbus.c", src / "system_xip.c"],
+               defines=(FASTCODE_DEF, LOCAL_HEADER_DEF))
+    r = isolation(elf, "--require-symbol", "hb_flash_program_page",
+                  "--require-symbol", "launchcore_xip_dev_program_page")
+    assert r.returncode == 0, r.stderr
+
+
+def test_launchcore_hyperbus_driver_binding_is_isolated(tmp_path):
+    """The writer bound to LaunchCore's upstreamed HyperBus driver (default
+    header) keeps every .itcm_text path inside ITCM."""
+    src = ROOT / "update_lib/src"
+    elf = link(tmp_path, [write(tmp_path, "main.c", MAIN), write(tmp_path, "port.c", FAKE_PORT),
+                          ROOT / "bootloader/drivers/hyperbus/hyperbus_flash.c",
+                          src / "xip_flash_writer.c", src / "xip_flash_writer_cortexm.c",
+                          src / "xip_flash_hyperbus.c", src / "system_xip.c"],
                defines=(FASTCODE_DEF,))
     r = isolation(elf, "--require-symbol", "hb_flash_program_page",
+                  "--require-symbol", "hb_flash_erase_start",
                   "--require-symbol", "launchcore_xip_dev_program_page")
     assert r.returncode == 0, r.stderr
 
 
 def test_hyperbus_binding_rejects_mismatched_status(tmp_path):
     write(tmp_path, "hyperbus.h", HYPERBUS_H.replace("HB_ERR_VERIFY, HB_BUSY", "HB_BUSY, HB_ERR_VERIFY"))
-    r = subprocess.run([GCC, *CFLAGS, f"-I{tmp_path}", "-c", str(ROOT / "update_lib/src/xip_flash_hyperbus.c"),
+    r = subprocess.run([GCC, *CFLAGS, LOCAL_HEADER_DEF, f"-I{tmp_path}", "-c",
+                        str(ROOT / "update_lib/src/xip_flash_hyperbus.c"),
                         "-o", str(tmp_path / "x.o")], capture_output=True, text=True)
     assert r.returncode != 0 and "must match" in r.stderr
 

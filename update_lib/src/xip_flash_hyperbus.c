@@ -12,7 +12,7 @@
 #include "launchcore/xip_flash_writer.h"
 
 #ifndef LAUNCHCORE_XIP_HYPERBUS_HEADER
-#define LAUNCHCORE_XIP_HYPERBUS_HEADER "hyperbus.h"
+#define LAUNCHCORE_XIP_HYPERBUS_HEADER "launchcore/drivers/hyperbus.h"
 #endif
 #include LAUNCHCORE_XIP_HYPERBUS_HEADER
 
