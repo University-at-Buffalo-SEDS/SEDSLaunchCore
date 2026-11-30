@@ -24,7 +24,9 @@ bool launchcore_delta_header_is_valid(const launchcore_delta_header_t *header, u
         header->records_offset >= header->header_size && header->records_offset <= header->total_size &&
         header->total_size <= available_size && header->record_count != 0u &&
         header->erase_size != 0u && header->base_image_size != 0u && header->target_image_size != 0u &&
-        header->header_crc32 == launchcore_delta_header_crc(header);
+        header->header_crc32 == launchcore_delta_header_crc(header) &&
+        !launchcore_sha256_digest_is_blank(header->base_sha256) &&
+        !launchcore_sha256_digest_is_blank(header->target_sha256);
 }
 
 static delta_io_status_t stored_hash(uint32_t address, uint32_t size, uint8_t hash[32])
@@ -42,8 +44,9 @@ static delta_io_status_t stored_hash(uint32_t address, uint32_t size, uint8_t ha
         address += count;
         size -= count;
     }
-    launchcore_sha256_final(&ctx, hash);
-    return DELTA_IO_OK;
+    /* A SHA-256 failure is never a match: report it like a read error, so
+     * the delta is retried from recovery instead of trusted. */
+    return launchcore_sha256_final(&ctx, hash) ? DELTA_IO_OK : DELTA_IO_STORAGE;
 }
 
 static delta_io_status_t decode_to_slot(uint32_t source, uint32_t encoded_size, uint8_t codec,

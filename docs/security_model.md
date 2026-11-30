@@ -86,10 +86,15 @@ fits both.
 ## SHA-256 backends
 
 The default SHA-256 is portable software (`sha256.c`). The optional STM32 HASH
-peripheral backend (`sha256_stm32_hal.c`) produces the same digests; on any HAL
-error it returns an all-zero digest, which does not match any real image's
-hash. (A crafted header that declares an all-zero hash would match it, which is
-another reason the image hash is an integrity check rather than
-authentication; the HMAC verifier above refuses an all-zero MAC.) It
+peripheral backend (`sha256_stm32_hal.c`) produces the same digests. Both
+report failure explicitly: `launchcore_sha256_final()` and
+`launchcore_sha256()` return `false` on any error (and write an all-zero
+digest), and every caller (image validation on boot, `update_finish`,
+recovery install and staged install, bundle and bootloader-artifact checks,
+delta hashing, HMAC signature verification) treats a `false` return as a
+validation failure whatever the digest bytes are. In addition, no image,
+bundle, bootloader manifest, or delta header may declare an all-zero hash: such
+headers are refused before any hashing, so a forced hash failure can never
+match a crafted header. The backend
 serialises users through `launchcore_sha256_lock()`/`launchcore_sha256_unlock()`
 (see `docs/porting_guide.md`).

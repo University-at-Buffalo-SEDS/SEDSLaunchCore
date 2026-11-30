@@ -20,8 +20,9 @@
 #define LAUNCHCORE_HMAC_SHA256_MIN_KEY_SIZE 16u
 
 /* out = HMAC-SHA256(key, msg). Keys longer than 64 bytes are hashed first,
- * as RFC 2104 specifies. */
-void launchcore_hmac_sha256(const uint8_t *key, size_t key_len, const void *msg, size_t msg_len,
+ * as RFC 2104 specifies. Returns false (out all zero) when the SHA-256
+ * backend fails. */
+bool launchcore_hmac_sha256(const uint8_t *key, size_t key_len, const void *msg, size_t msg_len,
                             uint8_t out[LAUNCHCORE_HMAC_SHA256_SIZE]);
 
 /* True when the len bytes at a and b are equal. Runs in time independent of

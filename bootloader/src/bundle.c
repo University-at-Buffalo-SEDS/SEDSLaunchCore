@@ -31,6 +31,8 @@ bool launchcore_bundle_header_is_valid(const launchcore_bundle_header_t *header,
         uint64_t app_end = (uint64_t)header->app_offset + header->app_size;
         if (!(bootloader_end <= header->app_offset || app_end <= header->bootloader_offset)) return false;
     }
+    if ((header->bootloader_size != 0u && launchcore_sha256_digest_is_blank(header->bootloader_sha256)) ||
+        (header->app_size != 0u && launchcore_sha256_digest_is_blank(header->app_sha256))) return false;
     return header->bootloader_size == 0u ||
         (header->bootloader_signature_size > 0u &&
          header->bootloader_signature_size <= LAUNCHCORE_BOOTLOADER_SIGNATURE_MAX_SIZE);

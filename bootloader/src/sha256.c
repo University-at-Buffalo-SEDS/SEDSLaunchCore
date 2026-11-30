@@ -66,8 +66,12 @@ void launchcore_sha256_update(launchcore_sha256_ctx_t *ctx, const void *data, si
     }
 }
 
-void launchcore_sha256_final(launchcore_sha256_ctx_t *ctx, uint8_t out[32])
+bool launchcore_sha256_final(launchcore_sha256_ctx_t *ctx, uint8_t out[32])
 {
+    if (ctx == NULL || out == NULL || ctx->used >= 64u) {
+        if (out != NULL) memset(out, 0, 32u);
+        return false;
+    }
     ctx->block[ctx->used++] = 0x80u;
     if (ctx->used > 56u) {
         while (ctx->used < 64u) ctx->block[ctx->used++] = 0u;
@@ -78,12 +82,13 @@ void launchcore_sha256_final(launchcore_sha256_ctx_t *ctx, uint8_t out[32])
     for (uint32_t i = 0; i < 8u; ++i) ctx->block[56u + i] = (uint8_t)(ctx->len >> (56u - i * 8u));
     transform(ctx, ctx->block);
     for (uint32_t i = 0; i < 8u; ++i) store_be(&out[i * 4u], ctx->h[i]);
+    return true;
 }
 
-void launchcore_sha256(const void *data, size_t len, uint8_t out[32])
+bool launchcore_sha256(const void *data, size_t len, uint8_t out[32])
 {
     launchcore_sha256_ctx_t ctx;
     launchcore_sha256_init(&ctx);
     launchcore_sha256_update(&ctx, data, len);
-    launchcore_sha256_final(&ctx, out);
+    return launchcore_sha256_final(&ctx, out);
 }

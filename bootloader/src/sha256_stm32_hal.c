@@ -156,23 +156,24 @@ void launchcore_sha256_update(launchcore_sha256_ctx_t *ctx, const void *data, si
     feed_blocks(ctx, (const uint8_t *)data, len);
 }
 
-void launchcore_sha256_final(launchcore_sha256_ctx_t *ctx, uint8_t out[32])
+bool launchcore_sha256_final(launchcore_sha256_ctx_t *ctx, uint8_t out[32])
 {
+    bool ok = false;
     if (out != NULL) {
-        if (ctx == NULL || hash_failed ||
-            accumulate_last(ctx->block, (uint32_t)ctx->used, out) != HAL_OK) {
-            memset(out, 0, 32u);
-        }
+        ok = ctx != NULL && !hash_failed &&
+            accumulate_last(ctx->block, (uint32_t)ctx->used, out) == HAL_OK;
+        if (!ok) memset(out, 0, 32u);
     }
     (void)HAL_HASH_DeInit(&launchcore_hhash);
     hash_failed = true; /* an update or final without a new init fails closed */
     launchcore_sha256_unlock();
+    return ok;
 }
 
-void launchcore_sha256(const void *data, size_t len, uint8_t out[32])
+bool launchcore_sha256(const void *data, size_t len, uint8_t out[32])
 {
     launchcore_sha256_ctx_t ctx;
     launchcore_sha256_init(&ctx);
     launchcore_sha256_update(&ctx, data, len);
-    launchcore_sha256_final(&ctx, out);
+    return launchcore_sha256_final(&ctx, out);
 }

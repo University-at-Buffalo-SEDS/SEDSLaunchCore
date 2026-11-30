@@ -23,6 +23,11 @@ together, as always, because both read and write the shared metadata.
   so a second update was never confirmed. It no longer confirms or cancels a
   finished update that has not booted yet, and it skips the metadata write when
   the running image is already confirmed.
+- **SHA-256 failures fail closed.** `launchcore_sha256_final()` and
+  `launchcore_sha256()` return `bool`; a `false` return fails validation on
+  every path whatever the digest bytes, and any image, bundle, bootloader
+  manifest or delta header declaring an all-zero hash is refused. Custom
+  SHA-256 backends must return `false` on any error.
 - **No mock storage in firmware.** `storage.c` is only the driver dispatch. With
   no driver registered every storage call fails with
   `LAUNCHCORE_STORAGE_ERR_INIT` (it used to fall back to a 16 MiB RAM mock,
@@ -38,7 +43,7 @@ together, as always, because both read and write the shared metadata.
 | Board file | Replacement |
 | --- | --- |
 | `Bootloader/storage_dispatch.c` (DAQ, FC, Actuator, H7) | compile `bootloader/src/storage.c` instead. Never compile both: they define the same functions. |
-| `Bootloader/sha256_hardware.c` (DAQ, FC, H7) | `bootloader/src/sha256_stm32_hal.c` (set `LAUNCHCORE_HARDWARE_SHA256_SOURCE` to it, and use it in the application too). H7: rename `board_sha256_lock/unlock` to `launchcore_sha256_lock/unlock`, or define `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT=1`. |
+| `Bootloader/sha256_hardware.c` (DAQ, FC, H7; required: the old `void launchcore_sha256_final` no longer matches the header, which now returns `bool`) | `bootloader/src/sha256_stm32_hal.c` (set `LAUNCHCORE_HARDWARE_SHA256_SOURCE` to it, and use it in the application too). H7: rename `board_sha256_lock/unlock` to `launchcore_sha256_lock/unlock`, or define `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT=1`. |
 | LCRP code in `Bootloader/recovery_transport.c` (Actuator, H7) | `bootloader/src/recovery_lcrp.c` with `LAUNCHCORE_RECOVERY_LCRP=1`; the board keeps only UART init and `launchcore_lcrp_board_port()` (read byte with timeout, write, flush, ms clock, reset). Actuator keeps `LAUNCHCORE_LCRP_WRITE_ALIGN=8` (default); H7 sets `16u`. See [recovery_protocol.md](recovery_protocol.md). |
 | `tools/launchcore_recover.py` (Actuator, H7) | LaunchCore's `tools/launchcore_recover.py` (H7: pass `--slot-base 0x90040000` to refuse wrong-slot images before opening the port). |
 | `Bootloader/include_override/launchcore/config.h` (H7) | `-DLAUNCHCORE_BOOTLOADER_VERSION=<n>u` on all LaunchCore sources, or `LAUNCHCORE_CONFIG_FILE="board_launchcore_config.h"`. |

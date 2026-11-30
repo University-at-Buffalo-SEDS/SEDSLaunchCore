@@ -234,8 +234,9 @@ chosen from the HAL's own macros: `HASH_BYTE_SWAP` means the current API
 The backend enables the HASH clock itself in `launchcore_sha256_init()` and does
 not define `HAL_HASH_MspInit`, so it cannot collide with a CubeMX-generated
 one. It calls `HAL_HASH_DeInit` in every `launchcore_sha256_final()`. Any HAL
-error, NULL context, or NULL data makes final write an all-zero digest, so
-validation fails closed.
+error, NULL context, or NULL data makes final return `false` (and write an
+all-zero digest); every LaunchCore caller treats `false` as a validation
+failure, and headers declaring an all-zero hash are refused outright.
 
 **Thread safety.** There is one peripheral and one static HAL handle, so one
 digest at a time, and the peripheral context is not saved between digests.

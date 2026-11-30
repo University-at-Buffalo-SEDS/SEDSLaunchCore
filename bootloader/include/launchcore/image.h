@@ -67,8 +67,16 @@ uint32_t launchcore_crc32(const void *data, size_t len);
 uint32_t launchcore_crc32_update(uint32_t crc, const void *data, size_t len);
 void launchcore_sha256_init(launchcore_sha256_ctx_t *ctx);
 void launchcore_sha256_update(launchcore_sha256_ctx_t *ctx, const void *data, size_t len);
-void launchcore_sha256_final(launchcore_sha256_ctx_t *ctx, uint8_t out[32]);
-void launchcore_sha256(const void *data, size_t len, uint8_t out[32]);
+/* Every backend reports failure explicitly: false means the digest is not
+ * valid (its bytes are unspecified, all zero in the shipped backends) and the
+ * caller must treat the data as failing validation. final always releases the
+ * backend (a hardware SHA-256 lock), including on failure. */
+bool launchcore_sha256_final(launchcore_sha256_ctx_t *ctx, uint8_t out[32]);
+bool launchcore_sha256(const void *data, size_t len, uint8_t out[32]);
+/* True for an all-zero digest. No artifact may declare one: it is the
+ * failure marker of the SHA-256 backends, so headers carrying it are refused
+ * before any hashing. */
+bool launchcore_sha256_digest_is_blank(const uint8_t digest[32]);
 uint32_t launchcore_image_header_crc(const launchcore_image_header_t *header);
 launchcore_image_status_t launchcore_image_validate_header(const launchcore_image_header_t *header);
 launchcore_image_status_t launchcore_image_validate(const launchcore_image_header_t *header, const void *payload);

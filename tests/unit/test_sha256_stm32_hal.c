@@ -99,7 +99,7 @@ static void test_block_boundaries(void)
                 size_t n = len - off < steps[si] ? len - off : steps[si];
                 launchcore_sha256_update(&ctx, data + off, n);
             }
-            launchcore_sha256_final(&ctx, out);
+            assert(launchcore_sha256_final(&ctx, out));
             digests++;
             assert(memcmp(out, expected, 32u) == 0);
             assert(fake_hash.accumulate_calls - accumulates_before == len / 64u);
@@ -122,7 +122,7 @@ static void test_init_failure(void)
     assert(lock_depth == 1); /* still held until final, as on success */
     launchcore_sha256_update(&ctx, data, sizeof(data));
     memset(out, 0xA5, sizeof(out));
-    launchcore_sha256_final(&ctx, out);
+    assert(!launchcore_sha256_final(&ctx, out));
     assert(memcmp(out, zero_digest, 32u) == 0);
     assert(fake_hash.accumulate_calls == 0u && fake_hash.last_calls == 0u);
     assert_released(1);
@@ -131,7 +131,7 @@ static void test_init_failure(void)
     fake_hash.fail_init = false;
     uint8_t expected[32];
     fake_sw_sha256(data, sizeof(data), expected);
-    launchcore_sha256(data, sizeof(data), out);
+    assert(launchcore_sha256(data, sizeof(data), out));
     assert(memcmp(out, expected, 32u) == 0);
     assert_released(2);
 }
@@ -145,7 +145,7 @@ static void test_accumulate_failure(void)
         reset();
         fake_hash.fail_accumulate_call = failing;
         memset(out, 0xA5, sizeof(out));
-        launchcore_sha256(data, sizeof(data), out);
+        assert(!launchcore_sha256(data, sizeof(data), out));
         assert(memcmp(out, zero_digest, 32u) == 0);
         assert(fake_hash.last_calls == 0u); /* final never reaches the HAL */
         assert_released(1);
@@ -157,7 +157,7 @@ static void test_final_failure(void)
     uint8_t out[32];
     reset();
     fake_hash.fail_last = true;
-    launchcore_sha256("abc", 3u, out);
+    assert(!launchcore_sha256("abc", 3u, out));
     assert(memcmp(out, zero_digest, 32u) == 0); /* not the HAL's garbage */
     assert_released(1);
 }
@@ -170,12 +170,12 @@ static void test_invalid_arguments(void)
     launchcore_sha256_init(&ctx);
     launchcore_sha256_update(&ctx, NULL, 5u);
     launchcore_sha256_update(&ctx, "abc", 3u); /* stays failed */
-    launchcore_sha256_final(&ctx, out);
+    assert(!launchcore_sha256_final(&ctx, out));
     assert(memcmp(out, zero_digest, 32u) == 0);
     assert_released(1);
 
     launchcore_sha256_init(&ctx);
-    launchcore_sha256_final(&ctx, NULL); /* releases without writing */
+    assert(!launchcore_sha256_final(&ctx, NULL)); /* releases without writing */
     assert_released(2);
 
     /* An update or final after final, without a new init, fails closed and

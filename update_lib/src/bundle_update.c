@@ -36,8 +36,8 @@ static bool validate_bootloader_artifact(const launchcore_bundle_header_t *bundl
         address += size;
         remaining -= size;
     }
-    launchcore_sha256_final(&sha256, hash);
-    return crc32 == bundle->bootloader_crc32 &&
+    bool hashed = launchcore_sha256_final(&sha256, hash);
+    return hashed && crc32 == bundle->bootloader_crc32 &&
         memcmp(hash, bundle->bootloader_sha256, sizeof(hash)) == 0;
 }
 

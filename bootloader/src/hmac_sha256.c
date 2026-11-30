@@ -13,7 +13,7 @@ static void wipe(void *p, size_t len)
     while (len-- != 0u) *bytes++ = 0u;
 }
 
-void launchcore_hmac_sha256(const uint8_t *key, size_t key_len, const void *msg, size_t msg_len,
+bool launchcore_hmac_sha256(const uint8_t *key, size_t key_len, const void *msg, size_t msg_len,
                             uint8_t out[LAUNCHCORE_HMAC_SHA256_SIZE])
 {
     uint8_t k0[SHA256_BLOCK_SIZE];
@@ -21,9 +21,10 @@ void launchcore_hmac_sha256(const uint8_t *key, size_t key_len, const void *msg,
     uint8_t inner[LAUNCHCORE_HMAC_SHA256_SIZE];
     launchcore_sha256_ctx_t ctx;
 
+    bool ok = true;
     memset(k0, 0, sizeof(k0));
     if (key_len > SHA256_BLOCK_SIZE) {
-        launchcore_sha256(key, key_len, k0);
+        ok = launchcore_sha256(key, key_len, k0);
     } else if (key_len != 0u) {
         memcpy(k0, key, key_len);
     }
@@ -32,18 +33,20 @@ void launchcore_hmac_sha256(const uint8_t *key, size_t key_len, const void *msg,
     launchcore_sha256_init(&ctx);
     launchcore_sha256_update(&ctx, pad, sizeof(pad));
     launchcore_sha256_update(&ctx, msg, msg_len);
-    launchcore_sha256_final(&ctx, inner);
+    ok = launchcore_sha256_final(&ctx, inner) && ok;
 
     for (size_t i = 0; i < sizeof(pad); ++i) pad[i] = (uint8_t)(k0[i] ^ 0x5Cu);
     launchcore_sha256_init(&ctx);
     launchcore_sha256_update(&ctx, pad, sizeof(pad));
     launchcore_sha256_update(&ctx, inner, sizeof(inner));
-    launchcore_sha256_final(&ctx, out);
+    ok = launchcore_sha256_final(&ctx, out) && ok;
+    if (!ok) memset(out, 0, LAUNCHCORE_HMAC_SHA256_SIZE);
 
     wipe(k0, sizeof(k0));
     wipe(pad, sizeof(pad));
     wipe(inner, sizeof(inner));
     wipe(&ctx, sizeof(ctx));
+    return ok;
 }
 
 bool launchcore_ct_equal(const void *a, const void *b, size_t len)
@@ -73,8 +76,9 @@ bool launchcore_verify_bootloader_signature_hmac(const uint8_t hash[32], const u
         return false;
     }
     uint8_t expected[LAUNCHCORE_HMAC_SHA256_SIZE];
-    launchcore_hmac_sha256(key, key_len, hash, 32u, expected);
-    bool ok = !all_bytes(expected, sizeof(expected), 0x00u) &&
+    bool ok = launchcore_hmac_sha256(key, key_len, hash, 32u, expected) &&
+              !all_bytes(hash, 32u, 0x00u) &&
+              !all_bytes(expected, sizeof(expected), 0x00u) &&
               launchcore_ct_equal(expected, signature, sizeof(expected));
     wipe(expected, sizeof(expected));
     return ok;

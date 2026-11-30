@@ -52,6 +52,11 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_validate_mani
     if (manifest->manifest_crc32 != launchcore_bootloader_update_manifest_crc(manifest)) {
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_MANIFEST_CRC;
     }
+    /* An all-zero digest is the SHA-256 failure marker; never declared. */
+    if (launchcore_sha256_digest_is_blank(manifest->bootloader_sha256) ||
+        (manifest->app_image_size != 0u && launchcore_sha256_digest_is_blank(manifest->app_sha256))) {
+        return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_BOOTLOADER_HASH;
+    }
     return LAUNCHCORE_BOOTLOADER_UPDATE_OK;
 }
 
@@ -78,12 +83,12 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_verify_staged
         address += chunk_size;
         remaining -= chunk_size;
     }
-    launchcore_sha256_final(&sha256, hash);
+    bool hashed = launchcore_sha256_final(&sha256, hash);
 
     if (crc32 != manifest->bootloader_crc32) {
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_BOOTLOADER_CRC;
     }
-    if (memcmp(hash, manifest->bootloader_sha256, sizeof(hash)) != 0) {
+    if (!hashed || memcmp(hash, manifest->bootloader_sha256, sizeof(hash)) != 0) {
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_BOOTLOADER_HASH;
     }
     if (!platform_verify_bootloader_signature(hash, manifest->bootloader_signature, manifest->bootloader_signature_size)) {

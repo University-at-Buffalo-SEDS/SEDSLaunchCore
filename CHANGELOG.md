@@ -18,6 +18,12 @@ Safety fixes (all boards; see [docs/migration.md](docs/migration.md)):
   write sizes up to 16 bytes are unchanged.
 - Finish every SHA-256 context on validation error paths, so a hardware
   backend's lock is always released.
+- SHA-256 failures fail closed: `launchcore_sha256_final()` and
+  `launchcore_sha256()` now return `bool`, every validation path treats `false`
+  as a failure regardless of the digest bytes, and images, bundles, bootloader
+  manifests and delta headers declaring an all-zero hash are refused. Board
+  copies of `sha256_hardware.c` with the old `void` signature no longer compile
+  against this header; replace them with `sha256_stm32_hal.c`.
 
 Porting and integration:
 

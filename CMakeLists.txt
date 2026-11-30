@@ -323,6 +323,20 @@ if(BUILD_TESTING)
     LAUNCHCORE_STM32_HAL_HEADER="fake_stm32_hal.h" FAKE_HAL_NEW_API=0 LAUNCHCORE_STORAGE_MOCK_FALLBACK)
   add_test(NAME sha256_context_release COMMAND test_sha256_context_release)
 
+  # Every validation path honours a failing SHA-256 backend and refuses
+  # artifacts declaring the all-zero failure digest. The test supplies its own
+  # backend, so the core sources are listed without sha256.c.
+  add_executable(test_sha256_fail_closed tests/unit/test_sha256_fail_closed.c
+    bootloader/src/app_install.c bootloader/src/boot_select.c bootloader/src/bootloader_update.c
+    bootloader/src/bundle.c bootloader/src/delta.c bootloader/src/crc32.c bootloader/src/hmac_sha256.c
+    bootloader/src/image_validate.c bootloader/src/metadata.c bootloader/src/recovery_install.c
+    bootloader/src/storage.c bootloader/src/storage_mock.c
+    update_lib/src/update_begin.c update_lib/src/update_write.c update_lib/src/update_finish.c
+    update_lib/src/update_abort.c update_lib/src/bundle_update.c)
+  target_include_directories(test_sha256_fail_closed PRIVATE bootloader/include update_lib/include)
+  target_compile_definitions(test_sha256_fail_closed PRIVATE LAUNCHCORE_STORAGE_MOCK_FALLBACK)
+  add_test(NAME sha256_fail_closed COMMAND test_sha256_fail_closed)
+
   add_executable(test_hmac_sha256 tests/unit/test_hmac_sha256.c)
   target_link_libraries(test_hmac_sha256 PRIVATE launchcore_core)
   add_test(NAME hmac_sha256 COMMAND test_hmac_sha256)
@@ -391,7 +405,7 @@ if(BUILD_TESTING)
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
       test_hmac_sha256 test_bootloader_signature_hmac_enabled test_bootloader_signature_hmac_default
       test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word
-      test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers)
+      test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)
