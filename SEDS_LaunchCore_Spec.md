@@ -470,6 +470,23 @@ Binary recovery transports may install a full single-slot image with
 bootloader, preserves the persistent partition, and does not provide A/B
 rollback.
 
+LaunchCore ships one such transport-independent protocol, LCRP
+(`bootloader/src/recovery_lcrp.c`, `launchcore/recovery_lcrp.h`, host tool
+`tools/launchcore_recover.py`). Frames are a 16-byte little-endian header
+(`magic "LCRP"`, version 1, opcode, length, offset, CRC-32) plus up to 256
+payload bytes; opcodes INFO, BEGIN, DATA, FINISH, ABORT and RESET map onto the
+install API, and every response carries the status, the next expected DATA
+offset and the slot A size. A board provides only `launchcore_lcrp_port_t`
+hooks: read one byte with a timeout, write bytes, a millisecond clock, and
+optional flush and watchdog feed plus a reset hook. `launchcore_lcrp_listen()`
+implements the optional listen-after-reset window
+(`LAUNCHCORE_LCRP_LISTEN_WINDOW_MS`, 300 ms): a valid INFO within the window
+keeps the bootloader in recovery. With `LAUNCHCORE_RECOVERY_LCRP=1` the file
+also supplies `launchcore_recovery_run()`. The protocol is opt-in; the default
+`launchcore_recovery_run()` and `launchcore_recovery_handle_command()` in
+`recovery.c` are weak so boards can replace them. `docs/recovery_protocol.md`
+is the normative wire description.
+
 Supported command strings are intentionally minimal and board-transport
 independent. Recovery mode is entered when requested by the board, requested by
 metadata, required by invalid metadata with no valid image, or required because

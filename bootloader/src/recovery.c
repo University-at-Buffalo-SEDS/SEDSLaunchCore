@@ -1,5 +1,6 @@
 #include "launchcore/metadata.h"
 #include "launchcore/recovery.h"
+#include "launchcore/recovery_lcrp.h"
 #include "launchcore/storage.h"
 #include <string.h>
 
@@ -61,7 +62,10 @@ static launchcore_slot_id_t parse_slot(char c)
     return LAUNCHCORE_SLOT_NONE;
 }
 
-launchcore_recovery_status_t launchcore_recovery_handle_command(const char *command, char *response, size_t response_len)
+/* Weak so a board can supply its own command set while still compiling this
+ * file. */
+__attribute__((weak)) launchcore_recovery_status_t launchcore_recovery_handle_command(const char *command,
+    char *response, size_t response_len)
 {
     if (command == NULL || response == NULL || response_len == 0u) return LAUNCHCORE_RECOVERY_ERR_ARG;
     response_builder_t builder;
@@ -139,6 +143,10 @@ launchcore_recovery_status_t launchcore_recovery_handle_command(const char *comm
     return LAUNCHCORE_RECOVERY_ERR_COMMAND;
 }
 
-void launchcore_recovery_run(void)
+#if !LAUNCHCORE_RECOVERY_LCRP
+/* Boards override this with their transport loop; with LAUNCHCORE_RECOVERY_LCRP
+ * recovery_lcrp.c provides it instead. */
+__attribute__((weak)) void launchcore_recovery_run(void)
 {
 }
+#endif

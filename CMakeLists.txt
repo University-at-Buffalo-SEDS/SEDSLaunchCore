@@ -194,6 +194,32 @@ if(BUILD_TESTING)
   add_executable(test_storage_route_h7 tests/unit/test_storage_route_h7.c bootloader/src/storage_route.c)
   target_link_libraries(test_storage_route_h7 PRIVATE launchcore_update_lib)
   add_test(NAME storage_route_h7 COMMAND test_storage_route_h7)
+  # LCRP recovery protocol core: an opt-in source that boards list
+  # explicitly. recovery.c is linked as an object so its LCRP-mode build
+  # (no launchcore_recovery_run stub) is what the test exercises.
+  add_executable(test_recovery_lcrp tests/unit/test_recovery_lcrp.c
+    bootloader/src/recovery_lcrp.c bootloader/src/recovery.c)
+  target_link_libraries(test_recovery_lcrp PRIVATE launchcore_core)
+  target_compile_definitions(test_recovery_lcrp PRIVATE LAUNCHCORE_RECOVERY_LCRP=1)
+  add_test(NAME recovery_lcrp
+    COMMAND test_recovery_lcrp "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/lcrp_golden.txt")
+
+  # A board with its own launchcore_recovery_run/handle_command still links
+  # when it also compiles recovery.c.
+  add_executable(test_recovery_override tests/unit/test_recovery_override.c bootloader/src/recovery.c)
+  target_link_libraries(test_recovery_override PRIVATE launchcore_core)
+  add_test(NAME recovery_override COMMAND test_recovery_override)
+
+  # tools/launchcore_recover.py against the C core over pipes.
+  if(UNIX)
+    add_executable(lcrp_pipe_device tests/fixtures/lcrp_pipe_device.c
+      bootloader/src/recovery_lcrp.c bootloader/src/recovery.c)
+    target_link_libraries(lcrp_pipe_device PRIVATE launchcore_core)
+    target_compile_definitions(lcrp_pipe_device PRIVATE LAUNCHCORE_RECOVERY_LCRP=1)
+    add_test(NAME lcrp_host_tool_crosscheck
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host/lcrp_crosscheck.py"
+              "$<TARGET_FILE:lcrp_pipe_device>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/lcrp_golden.txt")
+  endif()
 
   # Unit assertions contain executable test operations. Release's NDEBUG must
   # never turn those checks/calls into a successful no-op. Keep production
@@ -203,7 +229,8 @@ if(BUILD_TESTING)
       test_storage_dispatch test_legacy_storage_dispatch
       test_streamed_bootloader_update test_persist test_persist_strict test_persist_strict_write
       test_recovery test_single_slot_install test_delta_update
-      test_storage_route test_storage_lazy_erase test_storage_route_h7)
+      test_storage_route test_storage_lazy_erase test_storage_route_h7
+      test_recovery_lcrp test_recovery_override)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)

@@ -38,6 +38,12 @@ available application region, and provide separate `app_staging`. If staging is
 unavailable, connect the recovery streaming API to the board's serial, USB, CAN,
 or network recovery transport.
 
+For a byte link (UART, USB CDC, ST-Link VCP), compile
+`bootloader/src/recovery_lcrp.c` and implement `launchcore_lcrp_port_t`
+(read a byte with timeout, write bytes, millisecond clock, reset) instead of
+writing a protocol; `tools/launchcore_recover.py` is the host side. See
+`docs/recovery_protocol.md`.
+
 For the two-region delta policy, keep both slot sizes nonzero, make Slot A the
 complete executable region, set `slot_b_is_delta = true`, and set
 `slot_erase_size` to the application flash erase unit. Slot B may be smaller
@@ -118,6 +124,7 @@ path: it silently drops options added upstream.
 | `LAUNCHCORE_DEFAULT_MAX_BOOT_ATTEMPTS` | `3u` | Boot attempts a pending image gets before it is rejected. |
 | `LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS` | `256u` | Sectors all lazy-erase routes of the routing driver may hold together (two RAM bits each, only when `storage_route.c` is compiled). See [storage.md](storage.md). |
 | `LAUNCHCORE_VALIDATE_CHUNK_SIZE` (`image.h`) | `256u` | Stack buffer used for chunked CRC32/SHA-256 validation and copies. |
+| `LAUNCHCORE_RECOVERY_LCRP` and `LAUNCHCORE_LCRP_*` (`recovery_lcrp.h`) | see `docs/recovery_protocol.md` | Opt-in LCRP recovery protocol: listen window, write alignment, frame timeout. |
 
 Use the same values in the bootloader and the application build, since both
 read and write the shared metadata.
