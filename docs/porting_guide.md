@@ -18,6 +18,13 @@ LaunchCore's host build. Boards that carried their own `storage_dispatch.c` to
 avoid the mock can delete it and compile `storage.c` instead (never both: they
 define the same functions).
 
+Boards whose storage spans several devices (internal flash plus external NOR,
+QSPI/OSPI or HyperFlash) can compose one backend driver per device with the
+optional routing driver in `bootloader/src/storage_route.c`. It can also check
+erase-sector and program-unit geometry, refuse re-programming a flash word
+without an erase, write-protect regions, and erase large slots lazily on first
+write. See [storage.md](storage.md).
+
 Set the persistent-data base, size, erase size, and write size in the storage
 layout. `persistent_data_write_size` must match the flash programming unit and
 be a power of two from 4 through 32 bytes; align `persistent_data_base` to both
@@ -109,6 +116,7 @@ path: it silently drops options added upstream.
 | --- | --- | --- |
 | `LAUNCHCORE_BOOTLOADER_VERSION` | `1u` | Version of this bootloader build; bundles with a newer bootloader version are installed. Raise it with every bootloader release. |
 | `LAUNCHCORE_DEFAULT_MAX_BOOT_ATTEMPTS` | `3u` | Boot attempts a pending image gets before it is rejected. |
+| `LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS` | `256u` | Sectors all lazy-erase routes of the routing driver may hold together (two RAM bits each, only when `storage_route.c` is compiled). See [storage.md](storage.md). |
 | `LAUNCHCORE_VALIDATE_CHUNK_SIZE` (`image.h`) | `256u` | Stack buffer used for chunked CRC32/SHA-256 validation and copies. |
 
 Use the same values in the bootloader and the application build, since both

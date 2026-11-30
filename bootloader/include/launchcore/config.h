@@ -22,3 +22,11 @@
 #ifndef LAUNCHCORE_DEFAULT_MAX_BOOT_ATTEMPTS
 #define LAUNCHCORE_DEFAULT_MAX_BOOT_ATTEMPTS 3u
 #endif
+
+/* Storage routing driver (storage_route.c, opt-in): erase sectors tracked by
+ * all LAUNCHCORE_STORAGE_ROUTE_LAZY_ERASE routes together. Costs two bits of
+ * RAM per sector, only in builds that compile storage_route.c. The default
+ * covers 64 MiB of 256 KiB sectors. */
+#ifndef LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS
+#define LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS 256u
+#endif

@@ -181,6 +181,20 @@ if(BUILD_TESTING)
   target_link_libraries(test_delta_update PRIVATE launchcore_update_lib)
   add_test(NAME delta_update COMMAND test_delta_update)
 
+  # Opt-in routing storage driver: not part of launchcore_core, so each test
+  # compiles it in, as a board's source list would.
+  add_executable(test_storage_route tests/unit/test_storage_route.c bootloader/src/storage_route.c)
+  target_include_directories(test_storage_route PRIVATE bootloader/include)
+  add_test(NAME storage_route COMMAND test_storage_route)
+
+  add_executable(test_storage_lazy_erase tests/unit/test_storage_lazy_erase.c bootloader/src/storage_route.c)
+  target_link_libraries(test_storage_lazy_erase PRIVATE launchcore_update_lib)
+  add_test(NAME storage_lazy_erase COMMAND test_storage_lazy_erase)
+
+  add_executable(test_storage_route_h7 tests/unit/test_storage_route_h7.c bootloader/src/storage_route.c)
+  target_link_libraries(test_storage_route_h7 PRIVATE launchcore_update_lib)
+  add_test(NAME storage_route_h7 COMMAND test_storage_route_h7)
+
   # Unit assertions contain executable test operations. Release's NDEBUG must
   # never turn those checks/calls into a successful no-op. Keep production
   # libraries and example/firmware targets on their original profile flags.
@@ -188,7 +202,8 @@ if(BUILD_TESTING)
       test_image_header test_metadata test_slot_select test_streamed_update test_ab_slot_safety
       test_storage_dispatch test_legacy_storage_dispatch
       test_streamed_bootloader_update test_persist test_persist_strict test_persist_strict_write
-      test_recovery test_single_slot_install test_delta_update)
+      test_recovery test_single_slot_install test_delta_update
+      test_storage_route test_storage_lazy_erase test_storage_route_h7)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)

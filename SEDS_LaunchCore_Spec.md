@@ -311,6 +311,18 @@ Zero selects the legacy 4-byte default.
 complete executable application and Slot B contains a compressed reversible
 delta. `slot_erase_size` is mandatory in that mode.
 
+The optional routing driver (`bootloader/src/storage_route.c`,
+`launchcore/storage_route.h`, described in `docs/storage.md`) implements
+`launchcore_storage_driver_t` over several backend drivers selected by address
+range. A request outside every route or straddling two routes fails with
+`LAUNCHCORE_STORAGE_ERR_RANGE` and is never split. Routes may declare erase and
+program-unit geometry, forbid re-programming a unit without an erase,
+write-protect regions, and erase lazily: an erase request then arms sectors in
+a RAM bitmap and each sector is erased right before its first write in the
+same session. The bitmap is lost on reset, so no sector counts as erased after
+a power loss until it is erased again, and the slot stays `WRITING` in
+metadata until the update is validated.
+
 ## 8. Board Port Interface
 
 Every board port or BSP template provides:
