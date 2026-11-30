@@ -80,3 +80,27 @@ LaunchCore intentionally does not add `--specs=nosys.specs`. The bootloader no
 longer depends on hosted I/O, and adding that spec causes recent GNU Arm
 toolchains to emit `_close`, `_read`, `_write`, and `_lseek` warnings even when
 those functions are discarded.
+
+## Build-time configuration
+
+`launchcore/config.h` holds every build-time option with an `#ifndef` default.
+Override an option with a compiler definition on all LaunchCore sources, or set
+`LAUNCHCORE_CONFIG_FILE` to a board header that `config.h` includes before its
+defaults:
+
+```cmake
+target_compile_definitions(my_bootloader PRIVATE
+  LAUNCHCORE_CONFIG_FILE="board_launchcore_config.h")
+```
+
+Do not put a modified copy of `launchcore/config.h` earlier on the include
+path: it silently drops options added upstream.
+
+| Macro | Default | Meaning |
+| --- | --- | --- |
+| `LAUNCHCORE_BOOTLOADER_VERSION` | `1u` | Version of this bootloader build; bundles with a newer bootloader version are installed. Raise it with every bootloader release. |
+| `LAUNCHCORE_DEFAULT_MAX_BOOT_ATTEMPTS` | `3u` | Boot attempts a pending image gets before it is rejected. |
+| `LAUNCHCORE_VALIDATE_CHUNK_SIZE` (`image.h`) | `256u` | Stack buffer used for chunked CRC32/SHA-256 validation and copies. |
+
+Use the same values in the bootloader and the application build, since both
+read and write the shared metadata.
