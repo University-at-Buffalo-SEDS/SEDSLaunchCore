@@ -137,7 +137,8 @@ Slot `<S>` comes from `<prefix>_SLOT_<S>_BASE` and `_SLOT_<S>_SIZE`. The header
 size (the vector table's offset in the slot) is `HEADER_SIZE`, else
 `<prefix>_IMAGE_HEADER_BYTES`, else `<prefix>_VECTOR_TABLE - <prefix>_SLOT_A_BASE`,
 else the CPU default from `launchcore_get_default_image_header_size()` (0x400
-for `cortex-m7`, 0x200 otherwise). Any `<prefix>_VECTOR_TABLE` (slot A) or
+for `cortex-m7`, 0x200 otherwise; STM32H5 and STM32U5 tables have more than
+128 entries, so those boards pass `HEADER_SIZE 0x400`). Any `<prefix>_VECTOR_TABLE` (slot A) or
 `<prefix>_SLOT_<S>_VECTOR_TABLE` the BSP defines must agree with it, and the
 vector table must meet `VECTOR_ALIGNMENT` (default: the CPU's header size).
 Without `REGIONS` the single region `FIRMWARE_RAM` covers

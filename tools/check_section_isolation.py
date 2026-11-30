@@ -18,9 +18,13 @@ range:
 * literal-pool words (``.word``) and ``movw``/``movt`` pairs holding a
   forbidden address;
 * register-indirect branches (``bx rN``/``blx rN``/``mov pc, rN``/
-  ``ldr pc, [rN]``), which cannot be checked statically, unless
-  ``--allow-register-branches`` is given. ``bx lr`` and ``pop {.., pc}`` are
-  returns and always allowed.
+  ``ldr pc, [rN]``/``ldm rN, {.., pc}``), which cannot be checked
+  statically, unless ``--allow-register-branches`` is given. Returns are
+  always allowed: ``bx lr``, ``pop {.., pc}`` (also printed as
+  ``ldm``/``ldmia``/``ldmfd sp!, {.., pc}``) and ``ldr{.w} pc, [sp], #4``
+  (the single-register encoding of ``pop {pc}``). Other loads of PC from the
+  stack (no writeback, pre-indexed, a step other than 4, ``ldmdb``) are not
+  returns and are reported.
 
 With ``--self-contained`` every direct branch target must also lie inside the
 checked sections themselves.
@@ -237,15 +241,60 @@ def direct_target(insn: Insn) -> tuple[int, str | None] | None:
     return int(m.group(1), 16), m.group(2)
 
 
+def _base_mnemonic(mnemonic: str) -> str:
+    return re.sub(r"(eq|ne|cs|cc|hs|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)?(\.n|\.w)?$", "", mnemonic.lower())
+
+
+def _reglist_has_pc(ops: str) -> bool:
+    m = re.search(r"\{([^}]*)\}", ops)
+    return bool(m) and "pc" in m.group(1).split(",")
+
+
+def is_return(insn: Insn) -> bool:
+    """True for the function-return forms that pop the saved LR into PC.
+
+    That is ``bx lr``, ``pop {..., pc}`` and its synonyms ``ldm``/``ldmia``/
+    ``ldmfd sp!, {..., pc}`` (base SP, increment-after, with writeback), and
+    ``ldr{.w} pc, [sp], #4`` -- the T4 single-register encoding of
+    ``pop {pc}`` that objdump prints as an ``ldr``. Any condition suffix is
+    accepted (a conditional return inside an IT block is still a return).
+
+    Everything else that loads PC from memory is *not* a return: a different
+    base register, no writeback (``[sp]``, ``[sp, #4]``), pre-indexed
+    (``[sp, #-4]!``), a post-increment other than 4 (``[sp], #8`` skips a
+    stack word and is never emitted for a return), ``ldmdb``, or an
+    ``ldm`` without ``sp!``. Those stay register-indirect branches.
+    """
+    ops = insn.operands.lower().replace(" ", "").replace("\t", "")
+    base = _base_mnemonic(insn.mnemonic)
+    if base == "bx" and ops == "lr":
+        return True
+    if base == "pop":
+        return _reglist_has_pc(ops)
+    if base in ("ldm", "ldmia", "ldmfd"):
+        return ops.startswith("sp!,") and _reglist_has_pc(ops)
+    if base == "ldr":
+        return re.fullmatch(r"pc,\[sp\],#(?:4|0x0*4)", ops) is not None
+    return False
+
+
 def is_register_branch(insn: Insn) -> bool:
-    ops = insn.operands.lower().replace(" ", "")
-    mn = insn.mnemonic
-    base = re.sub(r"(eq|ne|cs|cc|hs|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)?(\.n|\.w)?$", "", mn)
+    """True for a control transfer whose target is not statically known.
+
+    Returns (see :func:`is_return`) are excluded; PC-relative literal loads
+    into PC (``ldr pc, [pc, #n]``) are checked through their literal instead.
+    """
+    if is_return(insn):
+        return False
+    ops = insn.operands.lower().replace(" ", "").replace("\t", "")
+    base = _base_mnemonic(insn.mnemonic)
     if base in ("bx", "blx") and re.fullmatch(REG_RE, ops):
         return True
     if base == "mov" and ops.startswith("pc,"):
         return True
     if base == "ldr" and ops.startswith("pc,") and not ops.startswith("pc,[pc"):
+        return True
+    if base in ("pop", "ldm", "ldmia", "ldmfd", "ldmdb", "ldmea") and _reglist_has_pc(ops):
         return True
     return False
 

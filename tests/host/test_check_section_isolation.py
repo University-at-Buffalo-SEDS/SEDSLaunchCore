@@ -276,3 +276,130 @@ def test_external_veneer_is_followed():
     offenders = c.check(".itcm_text", iso.parse_disassembly(caller), {})
     assert len(offenders) == 1
     assert "call through veneer __far_veneer to 0x90000400 <far_fn>" in str(offenders[0])
+
+
+# ------------------------------------------------------- returns vs. indirect
+
+def _one(line: str) -> "iso.Insn":
+    insns = iso.parse_disassembly("00000100 <fn>:\n" + line + "\n")
+    assert len(insns) == 1, line
+    return insns[0]
+
+
+# arm-none-eabi-objdump -d lines (binutils 2.44 prints the T4 pop {pc}
+# encoding f85d fb04 as "ldr.w pc, [sp], #4"; other versions drop the .w).
+RETURN_LINES = [
+    " 100:\tf85d fb04 \tldr.w\tpc, [sp], #4",
+    " 100:\tf85d fb04 \tldr\tpc, [sp], #4",
+    " 100:\tf85d fb04 \tLDR.W\tPC, [SP], #4",
+    " 100:\tf85d fb04 \tldr.w\tpc,[sp],#0x4",
+    " 100:\tf85d fb04 \tldrne.w\tpc, [sp], #4",
+    " 100:\t4770      \tbx\tlr",
+    " 100:\tbd00      \tpop\t{pc}",
+    " 100:\tbd10      \tpop\t{r4, pc}",
+    " 100:\te8bd 8030 \tpop.w\t{r4, r5, pc}",
+    " 100:\te8bd 8030 \tldmia.w\tsp!, {r4, r5, pc}",
+    " 100:\te8bd 8030 \tldmfd\tsp!, {r4, r5, pc}",
+]
+
+INDIRECT_LINES = [
+    " 100:\tf85d fb08 \tldr.w\tpc, [sp], #8",
+    " 100:\tf8dd f004 \tldr.w\tpc, [sp, #4]",
+    " 100:\tf85d ff04 \tldr.w\tpc, [sp, #4]!",
+    " 100:\tf85d fd04 \tldr.w\tpc, [sp, #-4]!",
+    " 100:\tf8dd f000 \tldr.w\tpc, [sp]",
+    " 100:\tf850 fb04 \tldr.w\tpc, [r0], #4",
+    " 100:\tf8d0 f000 \tldr.w\tpc, [r0]",
+    " 100:\tf850 f021 \tldr.w\tpc, [r0, r1, lsl #2]",
+    " 100:\te89d 8010 \tldmia.w\tsp, {r4, pc}",
+    " 100:\te890 8010 \tldmia.w\tr0, {r4, pc}",
+    " 100:\te8b0 8010 \tldmia.w\tr0!, {r4, pc}",
+    " 100:\te93d 8010 \tldmdb\tsp!, {r4, pc}",
+    " 100:\te910 8010 \tldmdb\tr0, {r4, pc}",
+    " 100:\t4718      \tbx\tr3",
+    " 100:\t46bf      \tmov\tpc, r7",
+]
+
+
+@pytest.mark.parametrize("line", RETURN_LINES)
+def test_returns_are_not_flagged(line):
+    insn = _one(line)
+    assert iso.is_return(insn), line
+    assert not iso.is_register_branch(insn), line
+    assert make_checker().check(".itcm_text", [insn], {}) == []
+
+
+@pytest.mark.parametrize("line", INDIRECT_LINES)
+def test_near_miss_pc_loads_are_flagged(line):
+    insn = _one(line)
+    assert not iso.is_return(insn), line
+    assert iso.is_register_branch(insn), line
+    offenders = make_checker().check(".itcm_text", [insn], {})
+    assert len(offenders) == 1 and "register-indirect" in offenders[0].reason
+    assert make_checker(allow_register_branches=True).check(".itcm_text", [insn], {}) == []
+
+
+def test_loads_without_pc_are_not_branches():
+    for line in (" 100:\tbd10      \tpop\t{r4}",
+                 " 100:\tf85d 4b04 \tldr.w\tr4, [sp], #4",
+                 " 100:\te8b0 0030 \tldmia.w\tr0!, {r4, r5}"):
+        insn = _one(line)
+        assert not iso.is_return(insn) and not iso.is_register_branch(insn), line
+
+
+def test_pc_literal_load_is_not_a_return():
+    # ldr.w pc, [pc, #n] is checked through its literal, never treated as a return.
+    insn = _one(" 100:\tf8df f004 \tldr.w\tpc, [pc, #4]\t@ 108 <fn+0x8>")
+    assert not iso.is_return(insn) and not iso.is_register_branch(insn)
+    offenders = make_checker().check(".itcm_text", [insn], {0x108: 0x01, 0x109: 0x04, 0x10a: 0x00, 0x10b: 0x90})
+    assert len(offenders) == 1 and "long jump to 0x90000400 <far_fn>" in str(offenders[0])
+
+
+@needs_toolchain
+def test_single_register_pop_return_in_elf(tmp_path):
+    # GCC emits "ldr.w pc, [sp], #4" (pop {pc}) for frames that save only LR.
+    AS = shutil.which("arm-none-eabi-as")
+    if AS is None:
+        pytest.skip("needs arm-none-eabi-as")
+    src = tmp_path / "r.s"
+    src.write_text("""
+.syntax unified
+.thumb
+.cpu cortex-m7
+.section .itcm_text,"ax",%progbits
+.global ret_fn
+.type ret_fn, %function
+.thumb_func
+ret_fn:
+  str lr, [sp, #-4]!
+  bl ret_leaf
+  ldr pc, [sp], #4
+.type ret_leaf, %function
+.thumb_func
+ret_leaf:
+  bx lr
+.global bad_fn
+.type bad_fn, %function
+.thumb_func
+bad_fn:
+  ldr pc, [sp], #8
+.global _start
+.text
+.thumb_func
+_start:
+  b _start
+""")
+    obj = tmp_path / "r.o"
+    subprocess.run([AS, str(src), "-o", str(obj)], check=True, capture_output=True, text=True)
+    ld = tmp_path / "t.ld"
+    ld.write_text(LINKER.format(flash="0x90000000"))
+    elf = tmp_path / "r.elf"
+    subprocess.run([GCC, "-nostdlib", "-nostartfiles", "-Wl,--no-warn-rwx-segments", "-T", str(ld),
+                    str(obj), "-o", str(elf)], check=True, capture_output=True, text=True)
+    dis = subprocess.run([OBJDUMP, "-d", "-j", ".itcm_text", str(elf)],
+                         capture_output=True, text=True, check=True).stdout
+    assert "pc, [sp], #4" in dis
+    r = check(elf, "-j", ".itcm_text", "--forbid", FLASH_RANGE)
+    assert r.returncode == 1
+    assert "bad_fn" in r.stderr and "register-indirect" in r.stderr
+    assert "ret_fn" not in r.stderr, r.stderr

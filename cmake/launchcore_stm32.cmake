@@ -22,9 +22,13 @@ endfunction()
 
 # Default LaunchCore image header size for a core, which is also the vector
 # table's offset inside a slot. VTOR needs the table aligned to its size
-# rounded up to a power of two: STM32H7 (Cortex-M7, 150+ vectors) therefore
-# needs 0x400, while the G4/H5/U5-class tables (at most 128 vectors) fit 0x200.
-# Boards whose table is larger than the default pass HEADER_SIZE explicitly.
+# rounded up to a power of two, so a table of up to 128 entries fits 0x200 and
+# one of 129-256 entries needs 0x400. STM32G4 (at most 118 entries) fits the
+# 0x200 default; STM32H7 (Cortex-M7, 166 entries) gets 0x400 by default. The
+# Cortex-M33 default is still 0x200, but STM32H5 (e.g. H523: 149 entries) and
+# STM32U5 (e.g. U585: 142 entries) tables exceed 128 entries and need 0x400:
+# those boards, and any other whose table is larger than its core's default,
+# pass HEADER_SIZE explicitly.
 function(launchcore_get_default_image_header_size out_var cpu)
   string(TOLOWER "${cpu}" cpu_lower)
   if(cpu_lower STREQUAL "cortex-m7")

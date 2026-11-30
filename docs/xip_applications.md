@@ -129,7 +129,12 @@ any checked section can reach a forbidden range. It looks at direct branches
 and calls, at linker veneers wherever they were placed, at PC-relative literal
 loads (`-mlong-calls`, `ldr.w pc, [pc]` veneers), at literal-pool words and at
 `movw`/`movt` pairs. It also rejects register-indirect branches, which cannot
-be checked. Each offender is reported with its symbol and address, and for a
+be checked (`bx rN`, `blx rN`, `mov pc, rN`, `ldr pc, [rN]`,
+`ldm rN, {.., pc}`). Function returns are allowed: `bx lr`, `pop {.., pc}`
+(also printed `ldmia sp!, {.., pc}`) and `ldr.w pc, [sp], #4`, the
+single-register `pop {pc}` encoding. Any other load of PC from the stack
+(`[sp]` or `[sp, #n]` without writeback, pre-indexed, a post-increment other
+than 4, `ldmdb`) is reported as an indirect branch. Each offender is reported with its symbol and address, and for a
 veneer, the function that called it:
 
 ```text

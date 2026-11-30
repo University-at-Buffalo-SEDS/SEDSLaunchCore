@@ -57,6 +57,14 @@ New opt-in components (nothing changes for boards that do not enable them):
 - XIP application support: a flash writer that programs and erases the flash
   the application executes from in short ITCM slices, `system_xip.c`, and
   `tools/check_section_isolation.py`.
+- `check_section_isolation.py` treats `ldr{.w} pc, [sp], #4` (the
+  single-register `pop {pc}` encoding GCC emits for LR-only frames) as a
+  return instead of an unverifiable indirect branch, and now reports
+  `ldm`/`ldmdb` loads of PC that are not `pop` (non-SP base, no writeback,
+  decrement-before).
+- Docs and the CMake header-size comment: STM32H5 (149 entries) and STM32U5
+  (142 entries) vector tables need a `0x400` header, not the `0x200`
+  Cortex-M33 default; STM32G4 fits `0x200`.
 
 ## 1.1.0
 
