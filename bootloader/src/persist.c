@@ -58,6 +58,25 @@ static uint32_t align_write(uint32_t value)
     return (value + alignment - 1u) & ~(alignment - 1u);
 }
 
+/* Bank layout. The header fields (magic through header_crc32) are programmed
+ * at the bank base, the commit word last of all. With write units of up to 16
+ * bytes the commit word follows the fields at +16, already in a unit of its
+ * own. A larger unit (the STM32H7 32-byte flash word, programmable once) would
+ * put both in one unit, so the commit word gets the next unit to itself.
+ * Records start at the first unit after the commit word; every byte between
+ * these parts is erased padding. */
+#define PERSIST_HEADER_FIELDS ((uint32_t)offsetof(persist_bank_header_t, committed))
+
+static uint32_t commit_offset(void)
+{
+    return align_write(PERSIST_HEADER_FIELDS);
+}
+
+static uint32_t records_offset(void)
+{
+    return align_write(commit_offset() + (uint32_t)sizeof(uint32_t));
+}
+
 static bool bank_header_valid(const persist_bank_header_t *header)
 {
     return header->magic == PERSIST_BANK_MAGIC && header->version == PERSIST_VERSION &&
@@ -105,6 +124,7 @@ static launchcore_persist_status_t layout_banks(persist_bank_t banks[2])
         return LAUNCHCORE_PERSIST_INVALID_ARGUMENT;
     }
     uint32_t bank_size = layout->persistent_data_size / 2u;
+    if (bank_size < records_offset()) return LAUNCHCORE_PERSIST_NO_SPACE;
     if (layout->persistent_data_erase_size != 0u &&
         (layout->persistent_data_base % layout->persistent_data_erase_size != 0u ||
          bank_size % layout->persistent_data_erase_size != 0u)) {
@@ -115,11 +135,20 @@ static launchcore_persist_status_t layout_banks(persist_bank_t banks[2])
     return LAUNCHCORE_PERSIST_OK;
 }
 
+/* Header fields and commit word, wherever the layout puts the commit word. */
+static bool read_header(uint32_t base, persist_bank_header_t *header)
+{
+    const launchcore_storage_driver_t *storage = launchcore_storage_driver();
+    const uint32_t commit = commit_offset();
+    if (commit == PERSIST_HEADER_FIELDS) return storage->read(base, header, sizeof(*header)) == LAUNCHCORE_STORAGE_OK;
+    return storage->read(base, header, PERSIST_HEADER_FIELDS) == LAUNCHCORE_STORAGE_OK &&
+        storage->read(base + commit, &header->committed, sizeof(header->committed)) == LAUNCHCORE_STORAGE_OK;
+}
+
 static bool read_bank_header(persist_bank_t *bank)
 {
     persist_bank_header_t header;
-    if (launchcore_storage_driver()->read(bank->base, &header, sizeof(header)) != LAUNCHCORE_STORAGE_OK ||
-        !bank_header_valid(&header)) return false;
+    if (!read_header(bank->base, &header) || !bank_header_valid(&header)) return false;
     bank->generation = header.generation;
     return true;
 }
@@ -136,7 +165,10 @@ static launchcore_persist_status_t prepare_bank(persist_bank_t *bank, uint32_t g
         .committed = 0xFFFFFFFFu,
     };
     header.header_crc32 = launchcore_crc32(&header, offsetof(persist_bank_header_t, header_crc32));
-    if (storage->write(bank->base, &header, offsetof(persist_bank_header_t, committed)) != LAUNCHCORE_STORAGE_OK) {
+    uint8_t unit[PERSIST_MAX_WRITE_SIZE];
+    memset(unit, 0xFF, sizeof(unit));
+    memcpy(unit, &header, PERSIST_HEADER_FIELDS);
+    if (storage->write(bank->base, unit, align_write(PERSIST_HEADER_FIELDS)) != LAUNCHCORE_STORAGE_OK) {
         return LAUNCHCORE_PERSIST_STORAGE_ERROR;
     }
     bank->generation = generation;
@@ -145,9 +177,14 @@ static launchcore_persist_status_t prepare_bank(persist_bank_t *bank, uint32_t g
 
 static launchcore_persist_status_t commit_bank(const persist_bank_t *bank)
 {
-    uint32_t committed = PERSIST_COMMITTED;
-    return launchcore_storage_driver()->write(bank->base + offsetof(persist_bank_header_t, committed),
-        &committed, sizeof(committed)) == LAUNCHCORE_STORAGE_OK ?
+    /* Up to 16-byte units keep the historical 4-byte commit write; a larger
+     * unit is programmed whole, the commit word padded with erased bytes. */
+    const uint32_t committed = PERSIST_COMMITTED;
+    uint8_t unit[PERSIST_MAX_WRITE_SIZE];
+    memset(unit, 0xFF, sizeof(unit));
+    memcpy(unit, &committed, sizeof(committed));
+    const uint32_t size = write_size() > PERSIST_HEADER_FIELDS ? write_size() : (uint32_t)sizeof(committed);
+    return launchcore_storage_driver()->write(bank->base + commit_offset(), unit, size) == LAUNCHCORE_STORAGE_OK ?
         LAUNCHCORE_PERSIST_OK : LAUNCHCORE_PERSIST_STORAGE_ERROR;
 }
 
@@ -177,7 +214,7 @@ static launchcore_persist_status_t active_bank(persist_bank_t banks[2], unsigned
 
 static uint32_t scan_end(const persist_bank_t *bank, uint32_t *max_sequence)
 {
-    uint32_t offset = align_write(sizeof(persist_bank_header_t));
+    uint32_t offset = records_offset();
     uint8_t value[LAUNCHCORE_PERSIST_MAX_VALUE_SIZE];
     *max_sequence = 0u;
     while (offset + sizeof(persist_record_header_t) <= bank->size) {
@@ -237,8 +274,8 @@ static launchcore_persist_status_t compact(persist_bank_t banks[2], unsigned int
     launchcore_persist_status_t status = prepare_bank(target, source->generation + 1u);
     if (status != LAUNCHCORE_PERSIST_OK) return status;
 
-    uint32_t source_offset = align_write(sizeof(persist_bank_header_t));
-    uint32_t target_offset = align_write(sizeof(persist_bank_header_t));
+    uint32_t source_offset = records_offset();
+    uint32_t target_offset = records_offset();
     uint8_t value[LAUNCHCORE_PERSIST_MAX_VALUE_SIZE];
     while (source_offset + sizeof(persist_record_header_t) <= source->size) {
         persist_record_header_t header;
@@ -278,7 +315,7 @@ launchcore_persist_status_t launchcore_persist_get(uint32_t key, void *value, si
     bool found = false;
     uint8_t latest_value[LAUNCHCORE_PERSIST_MAX_VALUE_SIZE];
     uint8_t candidate[LAUNCHCORE_PERSIST_MAX_VALUE_SIZE];
-    uint32_t offset = align_write(sizeof(persist_bank_header_t));
+    uint32_t offset = records_offset();
     while (offset + sizeof(persist_record_header_t) <= banks[active].size) {
         persist_record_header_t header;
         record_read_status_t read_status = read_record(banks[active].base + offset,
@@ -359,6 +396,19 @@ static launchcore_persist_status_t strict_erased(uint32_t address, uint32_t size
     return LAUNCHCORE_PERSIST_OK;
 }
 
+/* Erased padding between the header fields, the commit word and the first
+ * record. Up to 16-byte units the first gap is empty. */
+static launchcore_persist_status_t strict_header_gaps_erased(uint32_t base, bool *erased)
+{
+    const uint32_t commit = commit_offset(), commit_end = commit + (uint32_t)sizeof(uint32_t);
+    bool tail;
+    if (strict_erased(base + PERSIST_HEADER_FIELDS, commit - PERSIST_HEADER_FIELDS, erased) != LAUNCHCORE_PERSIST_OK ||
+        strict_erased(base + commit_end, records_offset() - commit_end, &tail) != LAUNCHCORE_PERSIST_OK)
+        return LAUNCHCORE_PERSIST_STORAGE_ERROR;
+    *erased = *erased && tail;
+    return LAUNCHCORE_PERSIST_OK;
+}
+
 typedef struct { uint32_t offset, sequence; } strict_cursor_t;
 /* One checked traversal primitive shared by strict reads and writes. A blank
  * tail reports end without consuming its append location. No legacy caller is
@@ -411,7 +461,7 @@ static launchcore_persist_status_t strict_scan(const persist_bank_t *bank,
     launchcore_persist_strict_info_t *info, const uint32_t *key,
     persist_record_header_t *latest, uint8_t *latest_value, uint32_t *max_sequence)
 {
-    strict_cursor_t cursor = {align_write(sizeof(persist_bank_header_t)), 0u};
+    strict_cursor_t cursor = {records_offset(), 0u};
     *max_sequence = 0u;
     for (;;) {
         persist_record_header_t header;
@@ -451,7 +501,7 @@ static launchcore_persist_status_t strict_select(persist_bank_t banks[2], unsign
             return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_UNKNOWN);
         if (blank[i]) continue;
         persist_bank_header_t header;
-        if (storage->read(banks[i].base, &header, sizeof(header)) != LAUNCHCORE_STORAGE_OK)
+        if (!read_header(banks[i].base, &header))
             return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_UNKNOWN);
         if (!bank_header_valid(&header))
             return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_CORRUPT);
@@ -459,8 +509,7 @@ static launchcore_persist_status_t strict_select(persist_bank_t banks[2], unsign
             return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_AMBIGUOUS);
         banks[i].generation = header.generation;
         bool erased;
-        if (strict_erased(banks[i].base + sizeof(header),
-                align_write(sizeof(header)) - sizeof(header), &erased) != LAUNCHCORE_PERSIST_OK)
+        if (strict_header_gaps_erased(banks[i].base, &erased) != LAUNCHCORE_PERSIST_OK)
             return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_UNKNOWN);
         if (!erased) return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_CORRUPT);
         status = strict_scan(&banks[i], info, NULL, NULL, NULL, &sequences[i]);
@@ -569,7 +618,7 @@ static launchcore_persist_status_t strict_append_checked(const persist_bank_t *b
 static launchcore_persist_status_t strict_copy_latest(const persist_bank_t *source,
     const persist_bank_t *target, uint32_t *end, launchcore_persist_strict_info_t *info)
 {
-    strict_cursor_t cursor = {align_write(sizeof(persist_bank_header_t)), 0u};
+    strict_cursor_t cursor = {records_offset(), 0u};
     *end = cursor.offset;
     for (;;) {
         persist_record_header_t header;
@@ -600,7 +649,7 @@ static launchcore_persist_status_t strict_commit_checked(const persist_bank_t *b
     uint32_t sequence, launchcore_persist_strict_info_t *info)
 {
     persist_bank_header_t header;
-    if (launchcore_storage_driver()->read(bank->base, &header, sizeof(header)) != LAUNCHCORE_STORAGE_OK)
+    if (!read_header(bank->base, &header))
         return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_UNKNOWN);
     if (header.magic != PERSIST_BANK_MAGIC || header.version != PERSIST_VERSION ||
         header.size != sizeof(header) || header.generation != bank->generation ||
@@ -608,8 +657,7 @@ static launchcore_persist_status_t strict_commit_checked(const persist_bank_t *b
         header.header_crc32 != launchcore_crc32(&header, offsetof(persist_bank_header_t, header_crc32)))
         return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_CORRUPT);
     bool erased;
-    launchcore_persist_status_t status = strict_erased(bank->base + sizeof(header),
-        align_write(sizeof(header)) - sizeof(header), &erased);
+    launchcore_persist_status_t status = strict_header_gaps_erased(bank->base, &erased);
     if (status != LAUNCHCORE_PERSIST_OK) return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_UNKNOWN);
     if (!erased) return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_CORRUPT);
     uint32_t observed;
@@ -643,7 +691,7 @@ static launchcore_persist_status_t strict_history(const persist_bank_t *older,
     launchcore_persist_strict_info_t *info)
 {
     if (older->generation == 0u) return LAUNCHCORE_PERSIST_OK;
-    strict_cursor_t cursor = {align_write(sizeof(persist_bank_header_t)), 0u};
+    strict_cursor_t cursor = {records_offset(), 0u};
     for (;;) {
         persist_record_header_t header;
         uint8_t value[LAUNCHCORE_PERSIST_MAX_VALUE_SIZE];
@@ -669,7 +717,7 @@ static launchcore_persist_status_t strict_write_value(uint32_t key, const void *
     unsigned active = 0u;
     launchcore_persist_status_t status = strict_select(banks, &active, info);
     if (status != LAUNCHCORE_PERSIST_OK) return status;
-    if (align_write(sizeof(persist_bank_header_t)) +
+    if (records_offset() +
         align_write(sizeof(persist_record_header_t) + (uint32_t)size) > banks[0].size)
         return LAUNCHCORE_PERSIST_NO_SPACE;
     if (provision) {
@@ -686,7 +734,7 @@ static launchcore_persist_status_t strict_write_value(uint32_t key, const void *
     const uint32_t sequence = provision ? 1u : source_sequence + 1u;
     if (sequence == UINT32_MAX || sequence == 0u)
         return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_AMBIGUOUS);
-    uint32_t offset = align_write(sizeof(persist_bank_header_t));
+    uint32_t offset = records_offset();
     if (!provision) {
         status = strict_history(&banks[active ^ 1u], info);
         if (status != LAUNCHCORE_PERSIST_OK) return status;
@@ -779,7 +827,7 @@ static launchcore_persist_status_t repair_classify(persist_bank_t *bank, repair_
     *kind = REPAIR_BLANK;
     *tail = 0u;
     if (strict_erased(bank->base, bank->size, &erased) != LAUNCHCORE_PERSIST_OK ||
-        (!erased && launchcore_storage_driver()->read(bank->base, &header, sizeof(header)) != LAUNCHCORE_STORAGE_OK))
+        (!erased && !read_header(bank->base, &header)))
         return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_UNKNOWN);
     if (erased) return LAUNCHCORE_PERSIST_OK;
     /* A commit word under a damaged header: an interrupted erase of the
@@ -790,10 +838,10 @@ static launchcore_persist_status_t repair_classify(persist_bank_t *bank, repair_
     if (header.generation == 0u || header.generation == UINT32_MAX) return LAUNCHCORE_PERSIST_OK;
     *kind = REPAIR_COMMITTED;
     bank->generation = header.generation;
-    if (strict_erased(bank->base + sizeof(header), align_write(sizeof(header)) - sizeof(header), &erased) !=
-        LAUNCHCORE_PERSIST_OK) return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_UNKNOWN);
+    if (strict_header_gaps_erased(bank->base, &erased) != LAUNCHCORE_PERSIST_OK)
+        return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_UNKNOWN);
     if (!erased) return LAUNCHCORE_PERSIST_OK;
-    strict_cursor_t cursor = {align_write(sizeof(persist_bank_header_t)), 0u};
+    strict_cursor_t cursor = {records_offset(), 0u};
     for (;;) {
         persist_record_header_t record;
         uint8_t value[LAUNCHCORE_PERSIST_MAX_VALUE_SIZE];

@@ -220,6 +220,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_persist_strict_repair PRIVATE launchcore_core)
   add_test(NAME persist_strict_repair COMMAND test_persist_strict_repair)
 
+  add_executable(test_persist_flash_word tests/unit/test_persist_flash_word.c)
+  target_link_libraries(test_persist_flash_word PRIVATE launchcore_core)
+  add_test(NAME persist_flash_word COMMAND test_persist_flash_word)
+
   add_executable(test_recovery tests/unit/test_recovery.c)
   target_link_libraries(test_recovery PRIVATE launchcore_core)
   add_test(NAME recovery COMMAND test_recovery)
@@ -351,7 +355,7 @@ if(BUILD_TESTING)
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
       test_hmac_sha256 test_bootloader_signature_hmac_enabled test_bootloader_signature_hmac_default
-      test_boot_info test_xip_flash_writer)
+      test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)

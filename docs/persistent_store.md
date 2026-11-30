@@ -24,6 +24,19 @@ copy completes, leaving the previous bank authoritative after an interruption.
 Records are padded to `persistent_data_write_size` and written as one aligned
 programming operation.
 
+Each bank starts with a 16-byte header (magic, version, size, generation,
+header CRC) and a 4-byte commit word, programmed last. With write units of up
+to 16 bytes the commit word sits at bank offset 16 and records start at the
+first write unit at or after offset 20 (20, 24 or 32 bytes for 4, 8 or 16-byte
+units). A write unit larger than 16 bytes, such as the STM32H7 32-byte flash
+word that may be programmed only once, would hold the header and the commit
+word together, so the header takes unit 0, the commit word unit 1 (each
+written as one whole unit padded with erased bytes) and records start at
+unit 2 (offset 64 for 32-byte units). Every gap between these parts stays
+erased. Every persist write starts on a unit boundary and touches only units
+not programmed since the bank was erased; with units larger than 16 bytes each
+write is also a whole number of units.
+
 Applications should reserve a key for their schema version and migrate records
 after a successful firmware update. This API is for settings and small state
 records, not bulk logs or filesystem workloads.
