@@ -14,6 +14,32 @@ requires exactly that many bytes before it can mark the slot pending. The
 bootloader independently repeats chunked validation on the next boot; userspace
 metadata is a completion signal, not a trust decision.
 
+## Target slot and confirmation
+
+The running slot is derived from metadata with
+`launchcore_metadata_running_slot()`: a pending image the bootloader has started
+(`boot_attempts > 0`, or no confirmed image it could have booted instead, as
+straight after a recovery install), otherwise the confirmed slot.
+`active_slot` only records the last confirmed slot and never overrides that.
+`launchcore_update_begin()` writes the other slot
+(`launchcore_metadata_update_target()`), and returns `LAUNCHCORE_ERR_BAD_STATE`
+while the running image is an unconfirmed trial whose other slot is the
+confirmed fallback: confirm the running image first, so a failed trial can
+still roll back. A finished but not yet booted image in the target slot is
+replaced and stops being pending.
+
+Every image must be linked for the slot it is written to. `update_finish`
+rejects an image whose header `slot_base_addr` differs from the target slot's
+base (Slot A for staged single-slot installs) with `LAUNCHCORE_ERR_BAD_IMAGE`,
+and the bootloader refuses to boot such an image from any slot
+(`LAUNCHCORE_UPDATE_REASON_SLOT_MISMATCH`).
+
+`launchcore_confirm_boot()` confirms the running image: a pending image on
+trial becomes confirmed and the previous confirmed slot becomes the rollback.
+Called from a confirmed image while another update is finished but not yet
+booted, it leaves that pending update in place instead of confirming or
+cancelling it, and commits nothing when the running image is already confirmed.
+
 ## Update result reporting
 
 Userspace can read the bootloader-owned persistent report after any reset:
@@ -31,7 +57,7 @@ new application calls `launchcore_confirm_boot()`; bootloader replacement is
 recorded successful after verification and flashing complete. `FAILED` remains
 available to a fallback application and distinguishes header, size, storage,
 CRC32, SHA-256, metadata-hash, signature, flash-install, not-confirmed,
-delta-base-mismatch, and decompression failures.
+delta-base-mismatch, decompression, and slot-mismatch failures.
 
 Metadata version 2 stores this report. Version 1 metadata is migrated in memory
 when read, preserving slot selection and boot state before the next commit.

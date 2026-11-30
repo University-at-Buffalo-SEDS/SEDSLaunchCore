@@ -1,7 +1,9 @@
 #include "launchcore/boot.h"
 #include "launchcore/metadata.h"
 #include "launchcore/platform.h"
+#include "launchcore/storage.h"
 #include <stddef.h>
+#include <string.h>
 
 static bool slot_bootable(const launchcore_metadata_t *md, launchcore_slot_id_t slot)
 {
@@ -44,4 +46,38 @@ launchcore_slot_id_t launchcore_select_slot(const launchcore_metadata_t *md)
     if (a) return LAUNCHCORE_SLOT_A;
     if (b) return LAUNCHCORE_SLOT_B;
     return LAUNCHCORE_SLOT_NONE;
+}
+
+static launchcore_update_reason_t image_failure_reason(launchcore_image_status_t status)
+{
+    if (status == LAUNCHCORE_IMAGE_ERR_SIZE) return LAUNCHCORE_UPDATE_REASON_SIZE;
+    if (status == LAUNCHCORE_IMAGE_ERR_IMAGE_CRC) return LAUNCHCORE_UPDATE_REASON_CRC32;
+    if (status == LAUNCHCORE_IMAGE_ERR_IMAGE_HASH) return LAUNCHCORE_UPDATE_REASON_SHA256;
+    if (status == LAUNCHCORE_IMAGE_ERR_STORAGE) return LAUNCHCORE_UPDATE_REASON_STORAGE;
+    return LAUNCHCORE_UPDATE_REASON_HEADER;
+}
+
+launchcore_update_reason_t launchcore_boot_check_slot(const launchcore_metadata_t *md,
+    launchcore_slot_id_t slot, bool full, launchcore_image_header_t *header)
+{
+    if (md == NULL || header == NULL || !launchcore_slot_id_is_valid(slot)) return LAUNCHCORE_UPDATE_REASON_HEADER;
+    uint32_t base = launchcore_slot_base(slot);
+    uint32_t slot_size = launchcore_slot_size(slot);
+    if (launchcore_storage_driver()->read(base, header, sizeof(*header)) != LAUNCHCORE_STORAGE_OK) {
+        return LAUNCHCORE_UPDATE_REASON_STORAGE;
+    }
+    launchcore_image_status_t status = launchcore_image_validate_header(header);
+    if (status != LAUNCHCORE_IMAGE_OK) return image_failure_reason(status);
+    if (header->header_size > slot_size || header->image_size > slot_size - header->header_size) {
+        return LAUNCHCORE_UPDATE_REASON_SIZE;
+    }
+    if (header->slot_base_addr != base) return LAUNCHCORE_UPDATE_REASON_SLOT_MISMATCH;
+    if (!full) return LAUNCHCORE_UPDATE_REASON_NONE;
+    status = launchcore_image_validate_stored(header, base + header->header_size);
+    if (status != LAUNCHCORE_IMAGE_OK) return image_failure_reason(status);
+    const uint8_t *expected = slot == LAUNCHCORE_SLOT_A ? md->slot_a_hash : md->slot_b_hash;
+    if (memcmp(expected, header->image_sha256, LAUNCHCORE_HASH_SHA256_SIZE) != 0) {
+        return LAUNCHCORE_UPDATE_REASON_METADATA_HASH;
+    }
+    return LAUNCHCORE_UPDATE_REASON_NONE;
 }

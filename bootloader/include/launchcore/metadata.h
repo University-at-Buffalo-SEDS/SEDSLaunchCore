@@ -77,3 +77,14 @@ launchcore_metadata_status_t launchcore_metadata_commit(const launchcore_metadat
 launchcore_slot_state_t launchcore_metadata_slot_state(const launchcore_metadata_t *md, launchcore_slot_id_t slot);
 void launchcore_metadata_set_slot_state(launchcore_metadata_t *md, launchcore_slot_id_t slot, launchcore_slot_state_t state);
 bool launchcore_slot_id_is_valid(launchcore_slot_id_t slot);
+bool launchcore_metadata_slot_bootable(const launchcore_metadata_t *md, launchcore_slot_id_t slot);
+/* The slot the application is executing from, derived from metadata alone:
+ * a pending slot the bootloader has started (boot_attempts > 0, or no
+ * confirmed slot to fall back to), else the confirmed slot, else the
+ * bootloader's version-based fallback. LAUNCHCORE_SLOT_NONE when unknown. */
+launchcore_slot_id_t launchcore_metadata_running_slot(const launchcore_metadata_t *md);
+/* The A/B slot an application update may overwrite: never the running slot,
+ * and never the confirmed fallback while an unconfirmed pending image is on
+ * trial. LAUNCHCORE_SLOT_A when nothing is known to be running (blank
+ * metadata). LAUNCHCORE_SLOT_NONE when no slot may be written now. */
+launchcore_slot_id_t launchcore_metadata_update_target(const launchcore_metadata_t *md);

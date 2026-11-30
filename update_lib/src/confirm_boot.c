@@ -5,9 +5,17 @@ launchcore_status_t launchcore_confirm_boot(void)
 {
     launchcore_metadata_t md;
     (void)launchcore_metadata_read_latest(&md);
-    launchcore_slot_id_t active = launchcore_slot_id_is_valid((launchcore_slot_id_t)md.active_slot) ?
-        (launchcore_slot_id_t)md.active_slot : (launchcore_slot_id_t)md.pending_slot;
+    /* Confirm the image that is actually executing. active_slot only records
+     * the last confirmed slot, so it must not override a pending image the
+     * bootloader has started, and a finished update that has not booted yet
+     * must neither be confirmed nor cancelled by the running image. */
+    launchcore_slot_id_t active = launchcore_metadata_running_slot(&md);
     if (!launchcore_slot_id_is_valid(active)) return LAUNCHCORE_ERR_BAD_STATE;
+    bool on_trial = md.pending_slot == (uint8_t)active;
+    if (!on_trial && md.confirmed_slot == (uint8_t)active && md.active_slot == (uint8_t)active &&
+        launchcore_metadata_slot_state(&md, active) == LAUNCHCORE_SLOT_CONFIRMED) {
+        return LAUNCHCORE_OK;
+    }
     launchcore_slot_id_t old = (launchcore_slot_id_t)md.confirmed_slot;
     if (launchcore_slot_id_is_valid(old) && old != active) {
         launchcore_metadata_set_slot_state(&md, old, LAUNCHCORE_SLOT_VALID_ROLLBACK);
@@ -15,8 +23,10 @@ launchcore_status_t launchcore_confirm_boot(void)
     launchcore_metadata_set_slot_state(&md, active, LAUNCHCORE_SLOT_CONFIRMED);
     md.active_slot = (uint8_t)active;
     md.confirmed_slot = (uint8_t)active;
-    md.pending_slot = LAUNCHCORE_SLOT_NONE;
-    md.boot_attempts = 0u;
+    if (on_trial) {
+        md.pending_slot = LAUNCHCORE_SLOT_NONE;
+        md.boot_attempts = 0u;
+    }
     if (md.update_kind == LAUNCHCORE_UPDATE_KIND_APPLICATION &&
         md.update_result == LAUNCHCORE_UPDATE_RESULT_VALIDATED) {
         md.update_result = LAUNCHCORE_UPDATE_RESULT_SUCCESS;

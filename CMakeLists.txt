@@ -121,6 +121,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_streamed_update PRIVATE launchcore_update_lib)
   add_test(NAME streamed_update COMMAND test_streamed_update)
 
+  add_executable(test_ab_slot_safety tests/unit/test_ab_slot_safety.c)
+  target_link_libraries(test_ab_slot_safety PRIVATE launchcore_update_lib)
+  add_test(NAME ab_slot_safety COMMAND test_ab_slot_safety)
+
   add_executable(test_streamed_bootloader_update tests/unit/test_streamed_bootloader_update.c)
   target_link_libraries(test_streamed_bootloader_update PRIVATE launchcore_core)
   add_test(NAME streamed_bootloader_update COMMAND test_streamed_bootloader_update)
@@ -157,7 +161,7 @@ if(BUILD_TESTING)
   # never turn those checks/calls into a successful no-op. Keep production
   # libraries and example/firmware targets on their original profile flags.
   set(_launchcore_assertion_tests
-      test_image_header test_metadata test_slot_select test_streamed_update
+      test_image_header test_metadata test_slot_select test_streamed_update test_ab_slot_safety
       test_streamed_bootloader_update test_persist test_persist_strict test_persist_strict_write
       test_recovery test_single_slot_install test_delta_update)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)

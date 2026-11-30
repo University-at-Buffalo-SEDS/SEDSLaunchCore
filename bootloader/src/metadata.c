@@ -172,3 +172,63 @@ bool launchcore_slot_id_is_valid(launchcore_slot_id_t slot)
 {
     return slot == LAUNCHCORE_SLOT_A || slot == LAUNCHCORE_SLOT_B;
 }
+
+bool launchcore_metadata_slot_bootable(const launchcore_metadata_t *md, launchcore_slot_id_t slot)
+{
+    if (md == NULL || !launchcore_slot_id_is_valid(slot)) return false;
+    launchcore_slot_state_t state = launchcore_metadata_slot_state(md, slot);
+    return state == LAUNCHCORE_SLOT_PENDING ||
+           state == LAUNCHCORE_SLOT_CONFIRMED ||
+           state == LAUNCHCORE_SLOT_VALID_ROLLBACK;
+}
+
+static launchcore_slot_id_t other_slot(launchcore_slot_id_t slot)
+{
+    return slot == LAUNCHCORE_SLOT_A ? LAUNCHCORE_SLOT_B : LAUNCHCORE_SLOT_A;
+}
+
+launchcore_slot_id_t launchcore_metadata_running_slot(const launchcore_metadata_t *md)
+{
+    if (md == NULL) return LAUNCHCORE_SLOT_NONE;
+    launchcore_slot_id_t pending = (launchcore_slot_id_t)md->pending_slot;
+    launchcore_slot_id_t confirmed = (launchcore_slot_id_t)md->confirmed_slot;
+    bool confirmed_bootable = launchcore_metadata_slot_bootable(md, confirmed);
+    /* The bootloader counts every start of a pending image before jumping to
+     * it. A pending image with no attempts yet has not run unless there is no
+     * confirmed image it could have run instead (e.g. straight after a
+     * recovery install, where the bootloader must boot the pending slot). */
+    if (launchcore_metadata_slot_bootable(md, pending) &&
+        (md->boot_attempts > 0u || !confirmed_bootable)) {
+        return pending;
+    }
+    if (confirmed_bootable) return confirmed;
+    if (launchcore_slot_id_is_valid(pending)) return LAUNCHCORE_SLOT_NONE;
+    bool a = launchcore_metadata_slot_bootable(md, LAUNCHCORE_SLOT_A);
+    bool b = launchcore_metadata_slot_bootable(md, LAUNCHCORE_SLOT_B);
+    if (a && b) return md->slot_b_version > md->slot_a_version ? LAUNCHCORE_SLOT_B : LAUNCHCORE_SLOT_A;
+    if (a) return LAUNCHCORE_SLOT_A;
+    if (b) return LAUNCHCORE_SLOT_B;
+    return LAUNCHCORE_SLOT_NONE;
+}
+
+launchcore_slot_id_t launchcore_metadata_update_target(const launchcore_metadata_t *md)
+{
+    if (md == NULL) return LAUNCHCORE_SLOT_NONE;
+    launchcore_slot_id_t running = launchcore_metadata_running_slot(md);
+    if (!launchcore_slot_id_is_valid(running)) {
+        /* Nothing is known to run from either slot. Only blank metadata
+         * (no slot ever installed) may fall back to Slot A; anything else is
+         * an inconsistent record that must not pick a slot by guesswork. */
+        bool any = launchcore_slot_id_is_valid((launchcore_slot_id_t)md->pending_slot) ||
+            launchcore_metadata_slot_bootable(md, LAUNCHCORE_SLOT_A) ||
+            launchcore_metadata_slot_bootable(md, LAUNCHCORE_SLOT_B);
+        return any ? LAUNCHCORE_SLOT_NONE : LAUNCHCORE_SLOT_A;
+    }
+    launchcore_slot_id_t target = other_slot(running);
+    launchcore_slot_id_t confirmed = (launchcore_slot_id_t)md->confirmed_slot;
+    bool on_trial = running == (launchcore_slot_id_t)md->pending_slot && running != confirmed;
+    if (on_trial && target == confirmed && launchcore_metadata_slot_bootable(md, confirmed)) {
+        return LAUNCHCORE_SLOT_NONE;
+    }
+    return target;
+}

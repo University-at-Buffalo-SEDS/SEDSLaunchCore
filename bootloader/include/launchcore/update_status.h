@@ -30,6 +30,9 @@ typedef enum {
     LAUNCHCORE_UPDATE_REASON_NOT_CONFIRMED,
     LAUNCHCORE_UPDATE_REASON_BASE_MISMATCH,
     LAUNCHCORE_UPDATE_REASON_DECOMPRESSION,
+    /* The image header's slot_base_addr names a different slot than the one
+     * the image was written to or would boot from. */
+    LAUNCHCORE_UPDATE_REASON_SLOT_MISMATCH,
 } launchcore_update_reason_t;
 
 typedef struct {

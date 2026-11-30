@@ -14,6 +14,10 @@ launchcore_status_t launchcore_update_finish(void)
     if (header.header_size > state->info.image_size ||
         header.image_size != state->info.image_size - header.header_size ||
         state->offset != state->info.image_size) return LAUNCHCORE_ERR_BAD_IMAGE;
+    /* The image must be linked for the slot it will execute from. A staged
+     * single-slot install is copied to Slot A by the bootloader. */
+    uint32_t exec_base = launchcore_slot_base(state->staged_install ? LAUNCHCORE_SLOT_A : state->slot);
+    if (header.slot_base_addr != exec_base) return LAUNCHCORE_ERR_BAD_IMAGE;
     launchcore_image_status_t image_status = launchcore_image_validate_stored(&header, base + header.header_size);
     if (image_status == LAUNCHCORE_IMAGE_ERR_STORAGE) return LAUNCHCORE_ERR_FLASH;
     if (image_status != LAUNCHCORE_IMAGE_OK) return LAUNCHCORE_ERR_BAD_IMAGE;

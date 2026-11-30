@@ -101,11 +101,14 @@ bool launchcore_process_staged_bundle(launchcore_metadata_t *md)
                 reject_bundle(md, LAUNCHCORE_UPDATE_REASON_HEADER);
                 return true;
             }
+            launchcore_slot_id_t target = launchcore_storage_driver()->layout()->slot_b_size == 0u ?
+                LAUNCHCORE_SLOT_A : launchcore_metadata_update_target(md);
+            if (!launchcore_slot_id_is_valid(target)) {
+                reject_bundle(md, LAUNCHCORE_UPDATE_REASON_NOT_CONFIRMED);
+                return true;
+            }
             md->flags |= LAUNCHCORE_METADATA_FLAG_APP_INSTALL_PENDING;
-            launchcore_slot_id_t active = launchcore_slot_id_is_valid((launchcore_slot_id_t)md->active_slot) ?
-                (launchcore_slot_id_t)md->active_slot : (launchcore_slot_id_t)md->confirmed_slot;
-            md->update_slot = launchcore_storage_driver()->layout()->slot_b_size == 0u ? LAUNCHCORE_SLOT_A :
-                (active == LAUNCHCORE_SLOT_A ? LAUNCHCORE_SLOT_B : LAUNCHCORE_SLOT_A);
+            md->update_slot = (uint8_t)target;
             md->staged_app_addr = md->staged_bundle_base + bundle.app_offset;
             md->staged_app_size = bundle.app_size;
             md->staged_app_version = launchcore_image_packed_version(&app_header);

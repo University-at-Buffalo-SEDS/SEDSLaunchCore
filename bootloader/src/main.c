@@ -10,15 +10,6 @@
 #include <stddef.h>
 #include <string.h>
 
-static launchcore_update_reason_t image_failure_reason(launchcore_image_status_t status)
-{
-    if (status == LAUNCHCORE_IMAGE_ERR_SIZE) return LAUNCHCORE_UPDATE_REASON_SIZE;
-    if (status == LAUNCHCORE_IMAGE_ERR_IMAGE_CRC) return LAUNCHCORE_UPDATE_REASON_CRC32;
-    if (status == LAUNCHCORE_IMAGE_ERR_IMAGE_HASH) return LAUNCHCORE_UPDATE_REASON_SHA256;
-    if (status == LAUNCHCORE_IMAGE_ERR_STORAGE) return LAUNCHCORE_UPDATE_REASON_STORAGE;
-    return LAUNCHCORE_UPDATE_REASON_HEADER;
-}
-
 static bool reject_pending(launchcore_metadata_t *md, launchcore_slot_id_t slot,
     launchcore_update_reason_t reason)
 {
@@ -88,29 +79,9 @@ int main(void)
         if (slot == LAUNCHCORE_SLOT_NONE) break;
 
         launchcore_image_header_t header;
-        uint32_t base = launchcore_slot_base(slot);
-        uint32_t slot_size = launchcore_slot_size(slot);
         bool pending = md.pending_slot == (uint8_t)slot &&
             launchcore_metadata_slot_state(&md, slot) == LAUNCHCORE_SLOT_PENDING;
-        launchcore_update_reason_t failure_reason = LAUNCHCORE_UPDATE_REASON_NONE;
-        launchcore_image_status_t image_status = LAUNCHCORE_IMAGE_OK;
-        if (storage->read(base, &header, sizeof(header)) != LAUNCHCORE_STORAGE_OK) {
-            failure_reason = LAUNCHCORE_UPDATE_REASON_STORAGE;
-        } else if ((image_status = launchcore_image_validate_header(&header)) != LAUNCHCORE_IMAGE_OK) {
-            failure_reason = image_failure_reason(image_status);
-        } else if (header.header_size > slot_size || header.image_size > slot_size - header.header_size) {
-            failure_reason = LAUNCHCORE_UPDATE_REASON_SIZE;
-        } else if (pending) {
-            image_status = launchcore_image_validate_stored(&header, base + header.header_size);
-            if (image_status != LAUNCHCORE_IMAGE_OK) {
-                failure_reason = image_failure_reason(image_status);
-            } else {
-                const uint8_t *expected_hash = slot == LAUNCHCORE_SLOT_A ? md.slot_a_hash : md.slot_b_hash;
-                if (memcmp(expected_hash, header.image_sha256, LAUNCHCORE_HASH_SHA256_SIZE) != 0) {
-                    failure_reason = LAUNCHCORE_UPDATE_REASON_METADATA_HASH;
-                }
-            }
-        }
+        launchcore_update_reason_t failure_reason = launchcore_boot_check_slot(&md, slot, pending, &header);
 
         if (failure_reason != LAUNCHCORE_UPDATE_REASON_NONE) {
             if (!pending) break;

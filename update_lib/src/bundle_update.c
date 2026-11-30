@@ -107,11 +107,14 @@ launchcore_status_t launchcore_bundle_update_finish(void)
     md.update_attempted = 0u;
     md.update_result = LAUNCHCORE_UPDATE_RESULT_PENDING;
     md.update_reason = LAUNCHCORE_UPDATE_REASON_NONE;
-    launchcore_slot_id_t active = launchcore_slot_id_is_valid((launchcore_slot_id_t)md.active_slot) ?
-        (launchcore_slot_id_t)md.active_slot : (launchcore_slot_id_t)md.confirmed_slot;
     launchcore_slot_id_t app_target = launchcore_storage_driver()->layout()->slot_b_size == 0u ? LAUNCHCORE_SLOT_A :
-        (active == LAUNCHCORE_SLOT_A ? LAUNCHCORE_SLOT_B : LAUNCHCORE_SLOT_A);
-    if (bundle.bootloader_size != 0u && bundle.bootloader_version > LAUNCHCORE_BOOTLOADER_VERSION) {
+        launchcore_metadata_update_target(&md);
+    bool bootloader_first = bundle.bootloader_size != 0u && bundle.bootloader_version > LAUNCHCORE_BOOTLOADER_VERSION;
+    if (bundle.app_size != 0u && !bootloader_first) {
+        if (!launchcore_slot_id_is_valid(app_target)) return LAUNCHCORE_ERR_BAD_STATE;
+        if (app_header.slot_base_addr != launchcore_slot_base(app_target)) return LAUNCHCORE_ERR_BAD_IMAGE;
+    }
+    if (bootloader_first) {
         md.flags |= LAUNCHCORE_METADATA_FLAG_BOOTLOADER_UPDATE_PENDING;
         md.update_kind = LAUNCHCORE_UPDATE_KIND_BOOTLOADER;
     } else if (bundle.app_size != 0u) {

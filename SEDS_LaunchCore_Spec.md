@@ -168,6 +168,8 @@ Validation requirements:
 - `header_crc32` must validate with the CRC field cleared for calculation.
 - `image_crc32` and `image_sha256` must match the payload.
 - `vector_table_addr` and `entry_addr` must be accepted by the board port.
+- `slot_base_addr` must equal the base of the slot holding the image, both when
+  an update or install finishes and on every boot.
 - XIP images require storage that reports executable addresses and can enter
   memory-mapped mode.
 
@@ -388,14 +390,19 @@ launchcore_status_t launchcore_delta_update_abort(void);
 
 Behavior:
 
-- `launchcore_update_begin()` reads metadata, chooses the inactive slot,
-  verifies capacity, erases it, and marks it `WRITING`.
+- `launchcore_update_begin()` reads metadata, chooses the slot that is not
+  running (`launchcore_metadata_update_target()`, which accounts for a pending
+  image on trial and refuses to overwrite the confirmed fallback of an
+  unconfirmed image), verifies capacity, erases it, and marks it `WRITING`.
 - `launchcore_update_write()` streams the image into the selected slot and
   rejects writes beyond the slot capacity.
-- `launchcore_update_finish()` validates the image, marks the slot `PENDING`,
+- `launchcore_update_finish()` validates the image, requires its
+  `slot_base_addr` to equal the target slot's base, marks the slot `PENDING`,
   sets `pending_slot`, and resets boot attempts.
 - `launchcore_update_abort()` clears an incomplete update state.
-- `launchcore_confirm_boot()` confirms the currently running pending image.
+- `launchcore_confirm_boot()` confirms the currently running image
+  (`launchcore_metadata_running_slot()`); it never confirms or cancels a
+  finished update that has not booted yet.
 - `launchcore_request_recovery()` records a recovery request in metadata.
 - `launchcore_get_update_report()` returns the bootloader-owned attempted,
   result, and failure-reason state retained for fallback userspace.
