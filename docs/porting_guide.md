@@ -234,3 +234,16 @@ call final on their error paths too, and `launchcore_hmac_sha256` runs its two
 digests one after the other. The H7-Prototype names
 `board_sha256_lock/unlock` are kept with `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT=1`;
 new ports should override the `launchcore_` names.
+## XIP applications that program their own flash
+
+An application that executes in place from external NOR without
+read-while-write banks needs RAM-resident flash routines to write its inactive
+slot. Add `update_lib/src/xip_flash_writer.c` with the Cortex-M hooks
+(`xip_flash_writer_cortexm.c`) and a device binding (`xip_flash_hyperbus.c`
+for an `hb_flash_*` HyperBus driver). Optionally replace the vendor
+`SystemInit` with `update_lib/src/system_xip.c`, and gate every link with
+`tools/check_section_isolation.py`. `cmake/launchcore_xip.cmake` wraps all
+three. [XIP applications](xip_applications.md) describes the hooks, the
+build-time options (`LAUNCHCORE_XIP_*`, which can also be set from
+`LAUNCHCORE_CONFIG_FILE`) and what the application linker script must
+provide.

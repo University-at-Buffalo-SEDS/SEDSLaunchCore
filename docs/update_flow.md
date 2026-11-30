@@ -40,6 +40,19 @@ Called from a confirmed image while another update is finished but not yet
 booted, it leaves that pending update in place instead of confirming or
 cancelling it, and commits nothing when the running image is already confirmed.
 
+## Execute-in-place applications
+
+An application that executes in place from external flash without
+read-while-write banks cannot simply call `launchcore_update_write()` on the
+same device: while a program or erase command runs, the device serves no
+instruction fetches. Route the slot range of the storage driver to
+`launchcore_xip_flash_storage_driver` (`update_lib/src/xip_flash_writer.c`).
+It runs each page program, and each erase slice between suspend/resume, from
+ITCM with interrupts masked for at most about 2 ms. Begin, write and finish
+are otherwise unchanged. See [XIP applications](xip_applications.md) for the
+hooks, `system_xip.c`, the linker requirements and the disassembly isolation
+check.
+
 ## Update result reporting
 
 Userspace can read the bootloader-owned persistent report after any reset:
