@@ -334,6 +334,11 @@ if(BUILD_TESTING)
   target_compile_definitions(test_boot_info PRIVATE LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK=1)
   target_link_libraries(test_boot_info PRIVATE launchcore_update_lib)
   add_test(NAME boot_info COMMAND test_boot_info)
+  # Optional XIP flash writer (not part of launchcore_update_lib: boards list
+  # it explicitly). The test includes the source with fake device hooks.
+  add_executable(test_xip_flash_writer tests/unit/test_xip_flash_writer.c)
+  target_include_directories(test_xip_flash_writer PRIVATE update_lib/include bootloader/include)
+  add_test(NAME xip_flash_writer COMMAND test_xip_flash_writer)
 
   # Unit assertions contain executable test operations. Release's NDEBUG must
   # never turn those checks/calls into a successful no-op. Keep production
@@ -346,7 +351,7 @@ if(BUILD_TESTING)
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
       test_hmac_sha256 test_bootloader_signature_hmac_enabled test_bootloader_signature_hmac_default
-      test_boot_info)
+      test_boot_info test_xip_flash_writer)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)
