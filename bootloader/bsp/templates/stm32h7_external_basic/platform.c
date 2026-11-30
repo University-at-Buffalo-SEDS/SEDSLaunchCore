@@ -23,6 +23,7 @@
 #include "launchcore/drivers/cortex_m_dwt.h"
 #include "launchcore/drivers/hyperbus.h"
 #include "launchcore/drivers/hyperbus_boot_facts.h"
+#include "launchcore/config.h"
 #include "launchcore/platform.h"
 #include "launchcore/storage.h"
 
@@ -89,6 +90,27 @@ __attribute__((weak)) void launchcore_board_publish_boot_facts(const launchcore_
 {
     (void)facts;
 }
+
+#if LAUNCHCORE_BOOT_INFO_ENABLE && LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK
+#include "launchcore/boot_info.h"
+
+/* board_tag of the HyperBus facts carried in boot-info board_data ("H7HB"). */
+#define LAUNCHCORE_H7_BOOT_INFO_TAG 0x42483748u
+_Static_assert(sizeof(launchcore_hyperbus_boot_facts_t) <= LAUNCHCORE_BOOT_INFO_BOARD_DATA_SIZE,
+               "HyperBus boot facts must fit the boot-info board area");
+
+/* Boot-info hand-off (replaces the H7 prototype's DTCM mailbox): external
+ * memory status in ext_mem_flags and the probed HyperBus settings as board
+ * data, for the application's hb_flash_adopt(). */
+void platform_boot_info_fill(launchcore_boot_info_t *info)
+{
+    launchcore_hyperbus_boot_facts_t facts;
+    launchcore_hyperbus_collect_facts(&facts, s_reset_reason);
+    info->ext_mem_flags = (g_hb_ram.ok ? LAUNCHCORE_BOOT_INFO_EXT_RAM_OK : 0u) |
+                          (g_hb_flash.probed ? LAUNCHCORE_BOOT_INFO_EXT_FLASH_OK : 0u);
+    (void)launchcore_boot_info_set_board_data(info, LAUNCHCORE_H7_BOOT_INFO_TAG, &facts, sizeof(facts));
+}
+#endif
 
 void launchcore_template_feed_watchdog(void)
 {

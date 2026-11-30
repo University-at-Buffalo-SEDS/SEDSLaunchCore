@@ -90,9 +90,12 @@ application (H7 `App/Src/hyperflash_app.c`).
 ## Storage backends
 
 Both are plain `launchcore_storage_driver_t` objects over absolute addresses,
-without routing or lazy erase, so a routing storage driver can compose them by
-address range. The template currently composes them with a small local
-dispatch marked `TODO: replace with launchcore storage_route`.
+without routing or lazy erase. The template composes them with the generic
+routing driver (`bootloader/src/storage_route.c`, [storage.md](storage.md)):
+the internal route refuses a second program of a 32-byte flash word
+(`NO_REPROGRAM`), and the HyperFlash route uses lazy erase, so starting an
+update or recovery install arms the 16 MiB slot instead of erasing it up front
+(about 50 s) and each 256 KiB sector is erased right before its first write.
 
 - `launchcore_hyperflash_storage_driver` (`hyperflash_storage.h`): erase whole
   256 KiB sectors (each polled, watchdog fed around it); write from a 16-byte
@@ -176,9 +179,18 @@ HyperRAM ok flags, reset reason, flash HLCR and byte orders, ID words, RAM
 CR0/HLCR). The template calls
 `launchcore_board_publish_boot_facts(&facts)` from
 `platform_deinit_before_jump()` after both memories are memory mapped again
-and before the caches are disabled; a boot-info writer implements that hook
-(the template's weak default does nothing). This replaces the H7 Prototype's
-DTCM mailbox writer in `platform.c`.
+and before the caches are disabled (the template's weak default does nothing).
+
+The versioned boot-info block ([boot_info.md](boot_info.md)) replaces the H7
+Prototype's DTCM mailbox. Build the template with
+`LAUNCHCORE_BOOT_INFO_ENABLE=1`, `LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK=1` and
+`LAUNCHCORE_BOOT_INFO_ADDR=0x20000000u` (or the linker generator's
+`BOOT_INFO_REGION DTCM`) and compile `bootloader/src/boot_info.c`: the
+template's `platform_boot_info_fill()` sets `LAUNCHCORE_BOOT_INFO_EXT_RAM_OK` /
+`EXT_FLASH_OK` and stores the `launchcore_hyperbus_boot_facts_t` as board data
+with tag `0x42483748` ("H7HB"). The application reads it with
+`launchcore_boot_info_read()` and `launchcore_boot_info_get_board_data()` and
+passes the probed values to `hb_flash_adopt()`.
 
 ## The `stm32h7_external_basic` template
 
@@ -225,14 +237,14 @@ The device parameters (`HB_*_PARAMS_*`), the OCTOSPI instance macros and the
 | `Bootloader/hyperflash_backend.h`, `hyperflash_boot.c` | `launchcore/drivers/hyperflash_storage.h`, `drivers/hyperbus/hyperflash_storage.c` | yes (the app's `hyperflash_app.c` keeps its own `hf_*`) |
 | `Bootloader/storage_board.c` internal_* | `drivers/stm32h7/stm32h7_flash_storage.c` + `stm32h7_flash_hw.c` (register level, no HAL flash) | yes |
 | `Bootloader/storage_board.c` external_* | HyperFlash backend; lazy erase moves to the core | yes |
-| `Bootloader/storage_board.c` layout/dispatch | template `storage_external_flash.c` (layout, writable/executable ranges, routing until storage_route) | yes |
+| `Bootloader/storage_board.c` layout/dispatch | template `storage_external_flash.c` (layout, writable/executable ranges, `storage_route` table with lazy HyperFlash erase) | yes |
 | `Bootloader/storage_dispatch.c` | core `bootloader/src/storage.c` | yes |
 | `platform.c` `HAL_GetTick`/`HAL_InitTick` | `drivers/cortex_m/dwt_tick.c` with `LAUNCHCORE_DWT_HAL_HEADER` | yes |
 | `platform.c` `platform_clock_init` | `drivers/stm32h7/stm32h7_clock.c` via `launchcore_board_clock_init()` | yes |
 | `platform.c` `memory_reset_lines_init` | template `launchcore_board_memory_reset_release()` default | yes |
 | `platform.c` external RAM/flash init | template `platform_external_*_init()` + controller hooks | yes |
 | `platform.c` `platform_deinit_before_jump` cache off | `drivers/cortex_m/cortex_m7_cache.c` | yes |
-| `platform.c` DTCM mailbox writer, `board_platform.h` mailbox | `hyperbus_boot_facts.h` + `launchcore_board_publish_boot_facts()` (boot-info block) | when the boot-info writer lands |
+| `platform.c` DTCM mailbox writer, `board_platform.h` mailbox | boot-info block: `bootloader/src/boot_info.c` + the template's `platform_boot_info_fill()`; app side `update_lib/src/boot_info_read.c` | yes |
 | `platform.c` `platform_validate_app_vector` | `launchcore/drivers/app_vector.h` | yes |
 | `platform.c` `s_new_bootloader`, `ram_rewrite_sector0`, `platform_flash_bootloader_image` | `drivers/common/selfupdate.c` + `drivers/stm32h7/stm32h7_selfupdate.c` | yes |
 | `platform.c` reset, watchdog, reset reason | template `platform.c` | yes |

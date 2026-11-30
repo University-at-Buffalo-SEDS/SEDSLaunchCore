@@ -10,6 +10,7 @@
 #include "launchcore/drivers/hyperflash_storage.h"
 #include "launchcore/drivers/stm32h7_flash.h"
 #include "launchcore/storage.h"
+#include "launchcore/storage_route.h"
 
 #include <stddef.h>
 
@@ -85,56 +86,63 @@ static const launchcore_hyperflash_storage_config_t external_cfg = {
 };
 
 /*
- * TODO: replace with launchcore storage_route.
- * Minimal local dispatch composing the two backends by address range until
- * the generic routing storage driver lands.
+ * The generic routing driver composes the two backends by address. HyperFlash
+ * slots use lazy erase: update_begin()/recovery install only arm the 16 MiB
+ * slot and each 256 KiB sector is erased right before its first write in the
+ * session (about 50 s of up-front erase otherwise). Internal flash refuses a
+ * second program of a 32-byte flash word.
  */
-static const launchcore_storage_driver_t *route(uint32_t a)
-{
-    if (a >= LAUNCHCORE_INTERNAL_FLASH_BASE &&
-        a - LAUNCHCORE_INTERNAL_FLASH_BASE < LAUNCHCORE_INTERNAL_FLASH_SIZE)
-        return &launchcore_stm32h7_flash_storage_driver;
-    if (a >= BOARD_HYPERFLASH_BASE && a - BOARD_HYPERFLASH_BASE < BOARD_HYPERFLASH_BYTES)
-        return &launchcore_hyperflash_storage_driver;
-    return NULL;
-}
+static const launchcore_storage_route_t routes[] = {
+    {
+        .base = LAUNCHCORE_INTERNAL_FLASH_BASE,
+        .size = LAUNCHCORE_INTERNAL_FLASH_SIZE,
+        .driver = &launchcore_stm32h7_flash_storage_driver,
+        .geometry = {BOARD_INTERNAL_SECTOR_BYTES, BOARD_INTERNAL_WRITE_BYTES},
+        .flags = LAUNCHCORE_STORAGE_ROUTE_NO_REPROGRAM | LAUNCHCORE_STORAGE_ROUTE_PARTIAL_UNIT,
+    },
+    {
+        .base = BOARD_HYPERFLASH_BASE,
+        .size = BOARD_HYPERFLASH_BYTES,
+        .driver = &launchcore_hyperflash_storage_driver,
+        .geometry = {BOARD_HYPERFLASH_SECTOR_BYTES, BOARD_HYPERFLASH_ECC_UNIT_BYTES},
+        .flags = LAUNCHCORE_STORAGE_ROUTE_LAZY_ERASE | LAUNCHCORE_STORAGE_ROUTE_PARTIAL_UNIT |
+                 LAUNCHCORE_STORAGE_ROUTE_MEMORY_MAPPED,
+    },
+};
+
+static const launchcore_storage_route_table_t route_table = {
+    .layout = &layout,
+    .routes = routes,
+    .route_count = sizeof(routes) / sizeof(routes[0]),
+};
 
 static launchcore_storage_status_t init(void)
 {
-    launchcore_stm32h7_flash_configure(&internal_cfg);
-    if (!launchcore_hyperflash_storage_configure(&external_cfg)) return LAUNCHCORE_STORAGE_ERR_INIT;
+    static bool configured;
+    if (!configured) {
+        launchcore_stm32h7_flash_configure(&internal_cfg);
+        if (!launchcore_hyperflash_storage_configure(&external_cfg)) return LAUNCHCORE_STORAGE_ERR_INIT;
+        if (launchcore_storage_route_configure(&route_table) != LAUNCHCORE_STORAGE_OK) {
+            return LAUNCHCORE_STORAGE_ERR_INIT;
+        }
+        configured = true;
+    }
     /* A missing HyperFlash must not stop the bootloader: its backend reports
      * LAUNCHCORE_STORAGE_ERR_INIT per access and recovery still runs. */
-    return launchcore_stm32h7_flash_storage_driver.init();
+    return launchcore_storage_route_driver.init();
 }
 
-static launchcore_storage_status_t erase(uint32_t a, uint32_t n)
-{
-    const launchcore_storage_driver_t *d = route(a);
-    return d != NULL ? d->erase(a, n) : LAUNCHCORE_STORAGE_ERR_RANGE;
-}
-
+static launchcore_storage_status_t erase(uint32_t a, uint32_t n) { return launchcore_storage_route_driver.erase(a, n); }
 static launchcore_storage_status_t write_data(uint32_t a, const void *data, uint32_t n)
 {
-    const launchcore_storage_driver_t *d = route(a);
-    return d != NULL ? d->write(a, data, n) : LAUNCHCORE_STORAGE_ERR_RANGE;
+    return launchcore_storage_route_driver.write(a, data, n);
 }
-
 static launchcore_storage_status_t read_data(uint32_t a, void *data, uint32_t n)
 {
-    const launchcore_storage_driver_t *d = route(a);
-    return d != NULL ? d->read(a, data, n) : LAUNCHCORE_STORAGE_ERR_RANGE;
+    return launchcore_storage_route_driver.read(a, data, n);
 }
-
-static launchcore_storage_status_t mapped(void)
-{
-    return launchcore_hyperflash_storage_driver.enable_memory_mapped();
-}
-
-static bool executable(uint32_t a)
-{
-    return launchcore_hyperflash_storage_driver.is_executable_addr(a);
-}
+static launchcore_storage_status_t mapped(void) { return launchcore_storage_route_driver.enable_memory_mapped(); }
+static bool executable(uint32_t a) { return launchcore_storage_route_driver.is_executable_addr(a); }
 
 static const launchcore_storage_layout_t *get_layout(void)
 {

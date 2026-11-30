@@ -14,6 +14,7 @@ set(LAUNCHCORE_STM32H7_DEVICE "STM32H735xx" CACHE STRING
 
 set(_lc_drivers "${CMAKE_CURRENT_SOURCE_DIR}/bootloader/drivers")
 set(_lc_h7_storage
+  "${CMAKE_CURRENT_SOURCE_DIR}/bootloader/src/storage_route.c"
   "${_lc_drivers}/hyperbus/hyperbus_flash.c"
   "${_lc_drivers}/hyperbus/hyperflash_storage.c"
   "${_lc_drivers}/stm32h7/stm32h7_flash_storage.c")
