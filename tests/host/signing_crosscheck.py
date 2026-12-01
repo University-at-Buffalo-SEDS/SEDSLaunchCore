@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Images and bundles signed by the Python tools, checked by the bootloader's
-C code (tests/fixtures/signing_verify_cli.c over signing_policy.c,
+C code (tests/fixtures/signing_verify_cli.c over signing_auth.c, signing_policy.c,
 ed25519_verify.c and Monocypher).
 
     signing_crosscheck.py <signing_verify_cli>
@@ -34,6 +34,7 @@ CLI_SOURCES = [
     "bootloader/src/image_validate.c",
     "bootloader/src/metadata.c",
     "bootloader/src/sha256.c",
+    "bootloader/src/signing_auth.c",
     "bootloader/src/signing_policy.c",
     "bootloader/src/storage.c",
     "bootloader/src/storage_mock.c",

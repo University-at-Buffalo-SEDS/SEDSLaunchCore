@@ -5,10 +5,12 @@
 #   LAUNCHCORE_SHA256_SOFTWARE_SOURCE   default software SHA-256 (sha256.c)
 #   LAUNCHCORE_SHA256_STM32_HAL_SOURCE  STM32 HASH-peripheral SHA-256; use it
 #                                       *instead of* sha256.c
-#   LAUNCHCORE_SIGNING_POLICY_SOURCE    signing_policy.c: which images, bundles
-#                                       and provisioning records a build
-#                                       accepts. Every build compiles it (it is
-#                                       in every core source list).
+#   LAUNCHCORE_SIGNING_POLICY_SOURCE    signing_policy.c: signing mode, message
+#                                       layouts, flags-only image check. The
+#                                       bootloader and the application compile it.
+#   LAUNCHCORE_SIGNING_AUTH_SOURCE      signing_auth.c: the signature checks of
+#                                       images, bundles and provisioning
+#                                       records. Bootloader only.
 #   LAUNCHCORE_ED25519_SOURCES          Ed25519 verification (ed25519_verify.c
 #                                       and the vendored Monocypher) for
 #                                       LAUNCHCORE_SIGNING=1 bootloaders
@@ -38,6 +40,7 @@ get_filename_component(_LAUNCHCORE_CRYPTO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." AB
 set(LAUNCHCORE_SHA256_SOFTWARE_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/sha256.c")
 set(LAUNCHCORE_SHA256_STM32_HAL_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/sha256_stm32_hal.c")
 set(LAUNCHCORE_SIGNING_POLICY_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/signing_policy.c")
+set(LAUNCHCORE_SIGNING_AUTH_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/signing_auth.c")
 set(LAUNCHCORE_MONOCYPHER_INCLUDE_DIR "${_LAUNCHCORE_CRYPTO_ROOT}/third_party/monocypher")
 set(LAUNCHCORE_ED25519_SOURCES
     "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/ed25519_verify.c"

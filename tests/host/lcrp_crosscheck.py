@@ -41,6 +41,7 @@ DEVICE_SOURCES = [
     "bootloader/src/image_validate.c",
     "bootloader/src/metadata.c",
     "bootloader/src/sha256.c",
+    "bootloader/src/signing_auth.c",
     "bootloader/src/signing_policy.c",
     "bootloader/src/storage.c",
     "bootloader/src/storage_mock.c",

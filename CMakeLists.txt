@@ -68,6 +68,7 @@ set(LAUNCHCORE_CORE_SOURCES
   bootloader/src/persist.c
   bootloader/src/recovery.c
   bootloader/src/recovery_install.c
+  bootloader/src/signing_auth.c
   bootloader/src/signing_policy.c
   ${_launchcore_sha256_source}
   bootloader/src/storage.c
@@ -190,6 +191,12 @@ add_executable(example_app_internal_slot.elf examples/app_internal_slot/src/main
 target_include_directories(example_app_internal_slot.elf PRIVATE update_lib/include)
 target_link_libraries(example_app_internal_slot.elf PRIVATE launchcore_update_lib)
 
+# An application for a signing bootloader links without the verifier or a key
+# table (only the bootloader holds keys).
+add_executable(example_app_signing_bootloader.elf examples/app_internal_slot/src/main.c)
+target_include_directories(example_app_signing_bootloader.elf PRIVATE update_lib/include)
+target_link_libraries(example_app_signing_bootloader.elf PRIVATE launchcore_update_lib_signed)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
   foreach(arm_target
       launchcore_core
@@ -198,7 +205,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
       launchcore_update_lib_signed
       launchcore_bootloader.elf
       example_app_external_xip.elf
-      example_app_internal_slot.elf)
+      example_app_internal_slot.elf
+      example_app_signing_bootloader.elf)
     launchcore_apply_arm_options(${arm_target} ${LAUNCHCORE_INFERRED_CPU})
   endforeach()
 endif()
@@ -245,7 +253,7 @@ if(BUILD_TESTING)
     bootloader/src/bundle.c bootloader/src/delta.c bootloader/src/crc32.c
     bootloader/src/image_validate.c bootloader/src/metadata.c bootloader/src/persist.c
     bootloader/src/recovery.c bootloader/src/recovery_install.c bootloader/src/sha256.c
-    bootloader/src/signing_policy.c)
+    bootloader/src/signing_auth.c bootloader/src/signing_policy.c)
   target_include_directories(test_legacy_storage_dispatch PRIVATE bootloader/include)
   target_compile_definitions(test_legacy_storage_dispatch PRIVATE LEGACY_DISPATCH LAUNCHCORE_SIGNING=0)
   add_test(NAME legacy_storage_dispatch COMMAND test_legacy_storage_dispatch)
@@ -353,7 +361,7 @@ if(BUILD_TESTING)
   add_executable(test_sha256_context_release tests/unit/test_sha256_context_release.c
     bootloader/src/bootloader_update.c bootloader/src/image_validate.c bootloader/src/metadata.c
     bootloader/src/crc32.c bootloader/src/storage.c bootloader/src/storage_mock.c
-    bootloader/src/sha256_stm32_hal.c bootloader/src/signing_policy.c
+    bootloader/src/sha256_stm32_hal.c bootloader/src/signing_auth.c bootloader/src/signing_policy.c
     ${_launchcore_fake_hal}/fake_stm32_hal.c ${_launchcore_fake_hal}/fake_sw_sha256.c)
   target_include_directories(test_sha256_context_release PRIVATE bootloader/include ${_launchcore_fake_hal})
   target_compile_definitions(test_sha256_context_release PRIVATE
@@ -366,7 +374,8 @@ if(BUILD_TESTING)
   # backend, so the core sources are listed without sha256.c.
   add_executable(test_sha256_fail_closed tests/unit/test_sha256_fail_closed.c
     bootloader/src/app_install.c bootloader/src/boot_select.c bootloader/src/bootloader_update.c
-    bootloader/src/bundle.c bootloader/src/delta.c bootloader/src/crc32.c bootloader/src/signing_policy.c
+    bootloader/src/bundle.c bootloader/src/delta.c bootloader/src/crc32.c bootloader/src/signing_auth.c
+    bootloader/src/signing_policy.c
     bootloader/src/image_validate.c bootloader/src/metadata.c bootloader/src/recovery_install.c
     bootloader/src/storage.c bootloader/src/storage_mock.c
     update_lib/src/update_begin.c update_lib/src/update_write.c update_lib/src/update_finish.c
