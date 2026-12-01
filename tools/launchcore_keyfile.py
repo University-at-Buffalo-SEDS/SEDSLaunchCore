@@ -202,10 +202,14 @@ def passphrase_problem(passphrase: str) -> Optional[str]:
     if passphrase != passphrase.strip():
         return "leading or trailing whitespace is not allowed"
     words = [w for w in re.split(r"[\s\-_.,;:+/]+", passphrase) if w]
-    if len(words) >= PASSPHRASE_MIN_WORDS and all(len(w) >= 3 and w.isalpha() for w in words):
-        if len(set(w.lower() for w in words)) < len(words):
-            return "repeated words"
-        return None
+    if words and all(w.isalpha() for w in words):
+        # Short words ("in", "a") are allowed but don't count towards the
+        # minimum; only distinct words of 3+ letters do.
+        long_words = [w.lower() for w in words if len(w) >= 3]
+        if len(long_words) >= PASSPHRASE_MIN_WORDS:
+            if len(set(long_words)) < len(long_words):
+                return "repeated words"
+            return None
     if re.fullmatch(r"[A-Za-z]+(?:[\s\-_.,;:+/]+[A-Za-z]+)*", passphrase):
         # Only words: judged as a word passphrase (about 12.9 bits per
         # diceware word), not by its character count.

@@ -58,8 +58,9 @@ or, without it, `cryptography`; scrypt (Python's `hashlib`) is used only when
 neither provides Argon2id. `rekey --kdf-memory-mib/--kdf-iterations` raises
 the cost later.
 
-Passphrase policy (a floor, not a guarantee): at least 5 random words of 3+
-letters (diceware: 5 words are about 65 bits), or at least 20 characters
+Passphrase policy (a floor, not a guarantee): at least 5 distinct random words
+of 3+ letters (diceware: 5 words are about 65 bits; shorter words such as "in"
+or "a" may appear too but don't count), or at least 20 characters
 with an estimated 80 bits. Generate it with dice or the password manager,
 never by hand.
 

@@ -160,6 +160,9 @@ def test_never_overwrites(keyfile: Path) -> None:
     ("12345678901234567890", False),
     ("k3#Vq9!xLm2@Rt8$Wp5&Zy", True),                  # 22 random chars
     (" correct horse battery staple orbit", False),    # whitespace
+    ("correct horse in a battery staple orbit", True),  # short words allowed, 5 long ones
+    ("correct horse in a battery of staple", False),   # only 4 words of 3+ letters
+    ("in a of to at by", False),                       # no long words
 ])
 def test_passphrase_policy(passphrase: str, ok: bool) -> None:
     assert (kf.passphrase_problem(passphrase) is None) is ok
