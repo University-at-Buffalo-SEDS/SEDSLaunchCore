@@ -7,10 +7,17 @@
 
 uint32_t launchcore_dwt_tick_update(launchcore_dwt_tick_t *t, uint32_t now, uint32_t core_hz)
 {
-    t->accum += (uint32_t)(now - t->last);
+    uint32_t per_ms = core_hz / 1000u;
+    if (per_ms == 0u) per_ms = 64000u;
+    const uint32_t delta = now - t->last; /* wraps with the 32-bit counter */
     t->last = now;
-    const uint32_t per_ms = core_hz / 1000u;
-    return (uint32_t)(t->accum / (per_ms ? per_ms : 64000u));
+    t->ms += delta / per_ms;
+    t->cycles += delta % per_ms;
+    while (t->cycles >= per_ms) { /* also after a clock change */
+        t->cycles -= per_ms;
+        ++t->ms;
+    }
+    return t->ms;
 }
 
 static launchcore_dwt_tick_t s_tick;
@@ -30,7 +37,8 @@ void launchcore_dwt_init(void)
     DWT_LAR = 0xC5ACCE55u; /* unlock on parts that require it; ignored otherwise */
     DWT_CYCCNT = 0u;
     DWT_CTRL |= DWT_CTRL_CYCCNTENA;
-    s_tick.accum = 0u;
+    s_tick.ms = 0u;
+    s_tick.cycles = 0u;
     s_tick.last = DWT_CYCCNT;
 }
 
@@ -43,7 +51,8 @@ uint32_t launchcore_dwt_cycles(void)
 
 void launchcore_dwt_init(void)
 {
-    s_tick.accum = 0u;
+    s_tick.ms = 0u;
+    s_tick.cycles = 0u;
     s_tick.last = 0u;
 }
 

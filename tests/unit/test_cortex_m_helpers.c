@@ -9,16 +9,15 @@
 
 static void test_dwt_tick(void)
 {
-    launchcore_dwt_tick_t t = {0u, 0u};
+    launchcore_dwt_tick_t t = {0u, 0u, 0u};
     assert(launchcore_dwt_tick_update(&t, 520000u, 520000000u) == 1u);
     assert(launchcore_dwt_tick_update(&t, 520000u * 10u, 520000000u) == 10u);
     /* 32-bit counter wrap keeps accumulating. */
-    t.accum = 0u;
+    t = (launchcore_dwt_tick_t){0u, 0u, 0u};
     t.last = 0xFFFFF000u;
     assert(launchcore_dwt_tick_update(&t, 0x00001000u, 1000000u) == 8u); /* 0x2000 cycles @1 MHz */
     /* Long uptimes beyond one wrap (8.26 s at 520 MHz). */
-    t.accum = 0u;
-    t.last = 0u;
+    t = (launchcore_dwt_tick_t){0u, 0u, 0u};
     uint32_t now = 0u;
     for (unsigned i = 0; i < 5u; ++i) {
         now += 0xF0000000u;
@@ -27,9 +26,18 @@ static void test_dwt_tick(void)
     assert(launchcore_dwt_tick_update(&t, now, 520000000u) ==
            (uint32_t)((5ull * 0xF0000000ull) / 520000u));
     /* Unknown clock: 64 MHz HSI assumed. */
-    t.accum = 0u;
-    t.last = 0u;
+    t = (launchcore_dwt_tick_t){0u, 0u, 0u};
     assert(launchcore_dwt_tick_update(&t, 64000u * 3u, 0u) == 3u);
+    /* Remainders carry: 4 MHz MSI (a U5 bootloader), 1500 cycles a poll. */
+    t = (launchcore_dwt_tick_t){0u, 0u, 0u};
+    uint32_t cycles = 0u, ms = 0u;
+    for (unsigned i = 0; i < 1000u; ++i) ms = launchcore_dwt_tick_update(&t, cycles += 1500u, 4000000u);
+    assert(ms == 375u);
+    /* Polls far faster than a millisecond never advance it early. */
+    t = (launchcore_dwt_tick_t){0u, 0u, 0u};
+    cycles = 0u;
+    for (unsigned i = 0; i < 1000u; ++i) ms = launchcore_dwt_tick_update(&t, cycles += 25u, 160000000u);
+    assert(ms == 0u);
     launchcore_dwt_init();
     assert(launchcore_dwt_millis(520000000u) == 0u);
     launchcore_dwt_delay_ms(5u, 520000000u); /* no-op on the host */

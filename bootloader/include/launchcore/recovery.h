@@ -26,4 +26,10 @@ launchcore_recovery_status_t launchcore_recovery_install_begin(uint32_t image_si
 launchcore_recovery_status_t launchcore_recovery_install_write(const void *data, size_t len);
 launchcore_recovery_status_t launchcore_recovery_install_finish(void);
 launchcore_recovery_status_t launchcore_recovery_install_abort(void);
+/* The board's recovery transport loop (LCRP, or a board override). Without
+ * one it returns at once. */
 void launchcore_recovery_run(void);
+/* Where the bootloader stays after launchcore_recovery_run() returns: never
+ * returns on target (feeds the watchdog, calls platform_recovery_idle()).
+ * Weak; host builds return. docs/recovery_protocol.md. */
+void launchcore_recovery_hold(void);

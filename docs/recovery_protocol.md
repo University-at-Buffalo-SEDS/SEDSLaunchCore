@@ -14,7 +14,14 @@ LaunchCore has two recovery interfaces:
   their own transport.
 
 Both are opt-in. Without them `launchcore_recovery_run()` is an empty, weak
-stub that a board may override.
+stub that a board may override. Whatever it does, when it returns the
+bootloader stays in `launchcore_recovery_hold()` (feeds the watchdog, calls
+the board's `platform_recovery_idle()` for a status indication, never returns
+on target); see [boot_flow.md](boot_flow.md#recovery). A board without a
+recovery transport is reflashed over SWD or the STM32 ROM bootloader (BOOT0).
+LaunchCore does not jump into the ROM bootloader on its own: it reconfigures
+communication pins (USART, FDCAN, SPI, I2C, USB) that a board may also wire
+to outputs.
 
 ## LCRP wire format
 

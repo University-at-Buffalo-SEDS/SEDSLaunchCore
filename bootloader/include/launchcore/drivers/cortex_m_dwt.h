@@ -8,12 +8,22 @@
  * Define LAUNCHCORE_DWT_HAL_HEADER (e.g. '"stm32h7xx_hal.h"') when building
  * dwt_tick.c to also get HAL_GetTick()/HAL_InitTick() overrides driven by
  * SystemCoreClock, exactly as the H7 bootloader had them.
+ *
+ * A bootloader's HAL_GetTick() must be a real millisecond clock: the HAL's
+ * flash, ICACHE and HASH timeouts are in milliseconds. A counter that
+ * advances once per call expires a "1 ms" ICACHE invalidation after two polls
+ * and a "1 s" flash erase after about 1000 polls (well under a millisecond on
+ * a dual-bank part, where the CPU keeps running during the erase).
+ * Boards that keep their own HAL_GetTick() (e.g. to feed a watchdog) return
+ * launchcore_dwt_millis(SystemCoreClock) after launchcore_dwt_init().
+ * Only 32-bit arithmetic (no 64-bit division in a size-limited bootloader).
  */
 #include <stdint.h>
 
 typedef struct {
-    uint64_t accum; /* cycles since start */
-    uint32_t last;  /* last counter sample */
+    uint32_t last;   /* last counter sample */
+    uint32_t ms;     /* whole milliseconds since start */
+    uint32_t cycles; /* cycles not yet worth a millisecond */
 } launchcore_dwt_tick_t;
 
 /* Accumulate the wrapped 32-bit counter and return whole milliseconds at

@@ -40,6 +40,16 @@ static bool reject_slot(launchcore_metadata_t *md, launchcore_slot_id_t slot,
 }
 #endif
 
+/* Every path that cannot boot an image ends here: the board's recovery
+ * transport (LCRP) if it has one, then launchcore_recovery_hold(), which does
+ * not return on target. main() never returns into the startup code. */
+static int enter_recovery(void)
+{
+    launchcore_recovery_run();
+    launchcore_recovery_hold();
+    return 0;
+}
+
 int main(void)
 {
     platform_early_init();
@@ -47,26 +57,22 @@ int main(void)
     platform_external_ram_init();
     platform_external_flash_init();
     if (launchcore_storage_init() != LAUNCHCORE_STORAGE_OK) {
-        launchcore_recovery_run();
-        return 0;
+        return enter_recovery();
     }
 
     const launchcore_storage_driver_t *storage = launchcore_storage_driver();
     launchcore_metadata_t md;
     (void)launchcore_metadata_read_latest(&md);
     if (!launchcore_process_staged_bundle(&md)) {
-        launchcore_recovery_run();
-        return 0;
+        return enter_recovery();
     }
     launchcore_delta_status_t delta_status = launchcore_process_delta_update(&md);
     if (delta_status == LAUNCHCORE_DELTA_RETRY) {
-        launchcore_recovery_run();
-        return 0;
+        return enter_recovery();
     }
     launchcore_app_install_status_t install_status = launchcore_install_staged_application(&md);
     if (install_status == LAUNCHCORE_APP_INSTALL_RETRY) {
-        launchcore_recovery_run();
-        return 0;
+        return enter_recovery();
     }
     launchcore_slot_id_t pending_slot = (launchcore_slot_id_t)md.pending_slot;
     if (launchcore_slot_id_is_valid(pending_slot) &&
@@ -77,8 +83,7 @@ int main(void)
             md.flags |= LAUNCHCORE_METADATA_FLAG_DELTA_ROLLBACK_PENDING;
             if (launchcore_metadata_commit(&md) != LAUNCHCORE_METADATA_OK ||
                 launchcore_process_delta_update(&md) != LAUNCHCORE_DELTA_ROLLED_BACK) {
-                launchcore_recovery_run();
-                return 0;
+                return enter_recovery();
             }
             pending_slot = LAUNCHCORE_SLOT_NONE;
         }
@@ -87,9 +92,15 @@ int main(void)
         launchcore_metadata_slot_state(&md, pending_slot) == LAUNCHCORE_SLOT_PENDING &&
         md.boot_attempts >= md.max_boot_attempts) {
         if (!reject_pending(&md, pending_slot, LAUNCHCORE_UPDATE_REASON_NOT_CONFIRMED)) {
-            launchcore_recovery_run();
-            return 0;
+            return enter_recovery();
         }
+    }
+    /* A factory/SWD flash over existing metadata: a valid image the record
+     * does not name becomes a pending trial instead of being rejected. */
+    if (launchcore_adopt_flashed_image(&md) == LAUNCHCORE_ADOPT_ERROR) {
+        /* Not committed: continue from what is stored, not the in-memory
+         * adoption (the boot loop then rejects the unnamed image). */
+        (void)launchcore_metadata_read_latest(&md);
     }
     for (unsigned int attempt = 0u; attempt < 2u; ++attempt) {
         launchcore_slot_id_t slot = launchcore_select_slot(&md);
@@ -132,6 +143,5 @@ int main(void)
         launchcore_jump_to_image(header.vector_table_addr);
         break;
     }
-    launchcore_recovery_run();
-    return 0;
+    return enter_recovery();
 }

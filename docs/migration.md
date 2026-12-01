@@ -53,6 +53,15 @@ no mixed 2.x/3.0 operation is supported).
    `launchcore_select_sha256_backend()`
    ([porting_guide.md](porting_guide.md#hardware-crc-32-stm32-crc-unit)).
 
+8. **Factory flash clears both metadata pages**: pass `--metadata1-base
+   <metadata1> --metadata-size <page>` to `mkfactory.py`, and erase both
+   metadata pages (and, by default, the persistent store) before writing the
+   factory image with every programmer; copy
+   `tools/launchcore_flash_layout.py` into the board
+   ([flashing.md](flashing.md#factory-images-on-internal-flash-boards)).
+9. **Give the bootloader a real `HAL_GetTick()`** (DWT, `dwt_tick.c`) instead
+   of a per-call counter ([porting_guide.md](porting_guide.md#bootloader-time-base)).
+
 ## Behaviour changes
 
 - Images carry `signature_key_id` where `reserved0` was (the header layout and
@@ -62,6 +71,17 @@ no mixed 2.x/3.0 operation is supported).
   bootloaders check no signatures and run signed (flight) and unsigned images
   alike; `launchcore_update_finish()` refuses early what a signing bootloader
   would refuse (`LAUNCHCORE_ERR_BAD_IMAGE`).
+- The bootloader adopts a valid image in Slot A that the newest metadata
+  record does not name (factory or SWD flash over existing metadata) as a
+  pending trial instead of rejecting it
+  ([boot_flow.md](boot_flow.md#adopting-a-newly-flashed-image)). A confirmed
+  slot whose header hash differs from the record is not booted on no-sign
+  builds either.
+- `main()` never returns: after `launchcore_recovery_run()` the bootloader
+  holds in `launchcore_recovery_hold()` (feeds the watchdog, calls
+  `platform_recovery_idle()`).
+- `launchcore_dwt_tick_t` keeps 32-bit fields (`last`, `ms`, `cycles`); no
+  64-bit division.
 - Application rollback to an older image signed by a trusted key is allowed
   (no minimum version); revoke the key when old images must never run.
 - One team-wide signing key (`keys/seds-signing.lckey`/`.pub`) is the

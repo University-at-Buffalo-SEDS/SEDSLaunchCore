@@ -532,6 +532,15 @@ if(BUILD_TESTING)
   target_link_libraries(test_signing_compact PRIVATE launchcore_core_signed_compact)
   add_test(NAME signing_compact COMMAND test_signing_compact)
 
+  # Adoption of a factory/SWD-flashed Slot A image over existing metadata, on
+  # the real boot flow, for a signing and a no-sign bootloader.
+  add_executable(test_boot_adopt_signed tests/unit/test_boot_adopt.c tests/fixtures/bootloader_main.c)
+  target_link_libraries(test_boot_adopt_signed PRIVATE launchcore_update_lib_signed)
+  add_test(NAME boot_adopt_signed COMMAND test_boot_adopt_signed)
+  add_executable(test_boot_adopt_nosign tests/unit/test_boot_adopt.c tests/fixtures/bootloader_main.c)
+  target_link_libraries(test_boot_adopt_nosign PRIVATE launchcore_update_lib)
+  add_test(NAME boot_adopt_nosign COMMAND test_boot_adopt_nosign)
+
   # Provisioning records on both builds.
   add_executable(test_provision_nosign tests/unit/test_provision.c)
   target_link_libraries(test_provision_nosign PRIVATE launchcore_core)

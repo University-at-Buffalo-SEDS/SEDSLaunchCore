@@ -87,6 +87,7 @@ bootloader never accepts an unsigned bundle).
 | LCRP install (`launchcore_recovery_install_finish`) | header, slot base, CRC32, SHA-256, signature policy; LCRP also refuses a wrong slot base at the first DATA |
 | Staged install (OTA, bundles: `launchcore_install_staged_application`) | the staged copy is authenticated **before** the target slot is erased; the installed copy must match it byte for byte in the header |
 | Boot (`launchcore_boot_check_slot`) | signing policy always; with `LAUNCHCORE_VERIFY_AT_BOOT` (default with signing) CRC32 + SHA-256 + signature of every slot before it runs, not only pending ones; failures fall back to the other slot |
+| Adoption (`launchcore_adopt_flashed_image`) | an image in Slot A that the newest metadata record does not name (factory/SWD flash) gets header, slot base, CRC32, SHA-256 and signature before it becomes a **pending** trial; anything that fails stays unnamed and is rejected at boot |
 | Bootloader update (`launchcore_bootloader_update_verify_staged`) | CRC32, SHA-256, Ed25519 over `{SHA-256, version, size}` |
 | Provisioning (`launchcore_provision_install`) | structure, signature, device binding, sequence |
 | Application (`launchcore_update_finish`) | flags-only signing policy, so an OTA is refused early; the bootloader decides |
@@ -94,6 +95,13 @@ bootloader never accepts an unsigned bundle).
 The bootloader verifies signatures in `signing_auth.c` and `ed25519_verify.c`
 (Monocypher 4.0.2, BSD-2-Clause/CC0, vendored in `third_party/monocypher`).
 The application links only `signing_policy.c` and never needs a key.
+
+Adoption gives SWD access nothing it did not have: a signing bootloader adopts
+only images signed by a built-in key, which an OTA would also install, and
+only as a pending trial that the application must confirm. It never marks an
+image confirmed, and an image that used up its trial is not adopted again.
+Older versions are adopted (rollbacks are allowed);
+`launchcore_adopt_image_allowed()` is the hook for a minimum version.
 
 ### Signed messages
 

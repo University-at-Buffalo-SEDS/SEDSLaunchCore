@@ -112,3 +112,29 @@ provisioned secrets is in
 Flash and provision the board, and test bootloader self-update, **before**
 raising RDP: at level 1 a new bootloader needs a full regression (mass erase,
 including the provisioning record), at level 2 never again.
+
+## Factory images on internal-flash boards
+
+Boards whose bootloader, slot and metadata all sit in internal flash write one
+flat factory image over SWD or DFU (`tools/mkfactory.py`, the boards'
+`build.py flash`). Two rules keep its metadata record in charge:
+
+1. **The image covers both metadata pages.** `mkfactory.py --metadata1-base
+   <addr> --metadata-size <page>` pads metadata0's sequence-1 record with 0xFF
+   to its page end and adds metadata1 as a whole page of 0xFF. Programmers
+   erase every page an image covers, so flashing the image clears a record an
+   older firmware left in either page. Without it, an older record with any
+   sequence above 1 wins and names an image that is no longer in Slot A
+   (DAQ, 2026-11-30: sequence 174 in metadata1).
+2. **The flash erases both metadata pages explicitly** before writing, plus
+   the persistent store unless the user keeps it, so the result does not
+   depend on how a programmer handles 0xFF data. `tools/launchcore_flash_layout.py`
+   (copied into every board as `cmake/launchcore_flash_layout.py`) reads the
+   layout from `Bootloader/board_config.h` and builds the erase arguments:
+   STM32_Programmer_CLI `-e <pages>`, `st-flash erase <addr> <size>`, OpenOCD
+   `flash erase_address`, J-Link `Erase`. Page numbers are global from the
+   flash base (bank 2 continues after bank 1 on dual-bank U5/H5).
+
+An application-only flash (the packaged image at Slot A) erases neither
+metadata page: the bootloader adopts a valid new image as a pending trial
+([boot_flow.md](boot_flow.md#adopting-a-newly-flashed-image)).

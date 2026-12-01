@@ -187,6 +187,10 @@ def command_factory_image(args: argparse.Namespace) -> None:
     ]
     if args.app_base:
         cmd.extend(["--app-base", args.app_base])
+    if args.metadata1_base:
+        cmd.extend(["--metadata1-base", args.metadata1_base])
+    if args.metadata_size:
+        cmd.extend(["--metadata-size", args.metadata_size])
     run(cmd, args.dry_run)
 
 
@@ -253,6 +257,10 @@ def main() -> None:
     factory_parser.add_argument("--app", required=True, type=Path, help="Packaged LaunchCore application image.")
     factory_parser.add_argument("--app-base", help="Verify the slot address stored in the app header.")
     factory_parser.add_argument("--metadata-base", required=True, help="Board metadata0 address.")
+    factory_parser.add_argument("--metadata1-base",
+                                help="Board metadata1 address: covered with 0xFF so flashing clears it "
+                                     "(with --metadata-size).")
+    factory_parser.add_argument("--metadata-size", help="Size of one metadata page (erase unit).")
     factory_parser.add_argument("--output", required=True, type=Path, help="Combined flat binary output.")
     factory_parser.add_argument("--max-output-size", default="0x4000000", help="Maximum flat output size.")
     factory_parser.add_argument("--dry-run", action="store_true", help="Print commands without running them.")

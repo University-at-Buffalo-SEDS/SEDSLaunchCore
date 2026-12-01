@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
-"""Create a flat factory image containing a bootloader and application image."""
+"""Create a flat factory image containing a bootloader and application image.
+
+The image also initializes the LaunchCore metadata: metadata0 holds a
+confirmed Slot A record (sequence 1). With --metadata1-base and
+--metadata-size it covers both metadata pages in full: metadata0 is the record
+padded with 0xFF to the end of its page, and metadata1 is a whole page of 0xFF
+(the erased state). Every programmer erases the pages an image covers before
+writing it, so flashing the factory image clears any older record in either
+page. Without that, an older record left in metadata1 (any sequence above 1)
+would win over the factory record and name an image that is no longer there.
+"""
+
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -98,6 +110,24 @@ def checked_end(base: int, size: int, name: str) -> int:
     return end
 
 
+def metadata_pages(metadata: bytes, metadata_base: int, metadata1_base: int | None,
+                   metadata_size: int | None) -> list[tuple[int, bytes, str]]:
+    """The metadata segments: the record alone, or both whole pages."""
+    if metadata1_base is None and metadata_size is None:
+        return [(metadata_base, metadata, "metadata")]
+    if metadata1_base is None or metadata_size is None:
+        raise ValueError("--metadata1-base and --metadata-size go together")
+    if metadata_size < len(metadata):
+        raise ValueError(f"metadata size {metadata_size} is smaller than one record ({len(metadata)} bytes)")
+    for name, base in (("metadata0", metadata_base), ("metadata1", metadata1_base)):
+        if base % metadata_size:
+            raise ValueError(f"{name} base 0x{base:08x} is not aligned to the metadata size 0x{metadata_size:x}")
+    return [
+        (metadata_base, metadata + b"\xff" * (metadata_size - len(metadata)), "metadata0"),
+        (metadata1_base, b"\xff" * metadata_size, "metadata1"),
+    ]
+
+
 def create_factory_image(
     bootloader: bytes,
     bootloader_base: int,
@@ -106,11 +136,13 @@ def create_factory_image(
     metadata: bytes,
     metadata_base: int,
     max_output_size: int,
+    metadata1_base: int | None = None,
+    metadata_size: int | None = None,
 ) -> bytes:
     segments = [
         (bootloader_base, bootloader, "bootloader"),
         (app_base, app, "application"),
-        (metadata_base, metadata, "metadata"),
+        *metadata_pages(metadata, metadata_base, metadata1_base, metadata_size),
     ]
     for base, data, name in segments:
         checked_end(base, len(data), name)
@@ -154,6 +186,17 @@ def main() -> None:
         type=parse_u32,
         help="Board metadata0 address; initialized to a confirmed Slot A record.",
     )
+    parser.add_argument(
+        "--metadata1-base",
+        type=parse_u32,
+        help="Board metadata1 address: the image covers it with erased (0xFF) bytes so "
+             "flashing clears an older record there (needs --metadata-size).",
+    )
+    parser.add_argument(
+        "--metadata-size",
+        type=positive_size,
+        help="Size of each metadata page (erase unit); metadata0 is padded to it.",
+    )
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument(
         "--max-output-size",
@@ -183,6 +226,8 @@ def main() -> None:
             initial_metadata(app_version, app_hash),
             args.metadata_base,
             args.max_output_size,
+            args.metadata1_base,
+            args.metadata_size,
         )
     except ValueError as error:
         parser.error(str(error))

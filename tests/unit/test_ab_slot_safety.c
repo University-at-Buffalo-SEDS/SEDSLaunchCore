@@ -126,6 +126,11 @@ static void test_boot_check_rejects_wrong_slot_image(void)
     /* Full validation still catches payload and metadata mismatches. */
     md.slot_b_hash[0] ^= 0x01u;
     assert(launchcore_boot_check_slot(&md, B, true, &out) == LAUNCHCORE_UPDATE_REASON_METADATA_HASH);
+    /* The header's hash is compared with the record without a payload check
+     * too: a slot never boots an image its metadata does not name (a valid
+     * new image is adopted first, docs/boot_flow.md). */
+    assert(launchcore_boot_check_slot(&md, B, false, &out) == LAUNCHCORE_UPDATE_REASON_METADATA_HASH);
+    md.slot_b_hash[0] ^= 0x01u;
     assert(launchcore_boot_check_slot(&md, B, false, &out) == LAUNCHCORE_UPDATE_REASON_NONE);
 }
 

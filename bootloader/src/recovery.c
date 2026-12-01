@@ -1,4 +1,5 @@
 #include "launchcore/metadata.h"
+#include "launchcore/platform.h"
 #include "launchcore/recovery.h"
 #include "launchcore/recovery_lcrp.h"
 #include "launchcore/storage.h"
@@ -150,3 +151,25 @@ __attribute__((weak)) void launchcore_recovery_run(void)
 {
 }
 #endif
+
+/* Called on every pass of the recovery hold: a board without a recovery
+ * transport shows its "in recovery" status here (e.g. an LED blink code). */
+__attribute__((weak)) void platform_recovery_idle(void)
+{
+}
+
+/* Recovery without a transport, or after the transport returned: stay in a
+ * defined state instead of returning from main() into the startup code. The
+ * board keeps its reset pin states (outputs undriven), the watchdog is fed so
+ * a running IWDG does not turn a persistent fault into a reset loop that
+ * rewrites metadata on every boot, and the board is reflashed over SWD or
+ * the ROM bootloader (BOOT0). Host builds return so tests can observe it. */
+__attribute__((weak)) void launchcore_recovery_hold(void)
+{
+#if defined(__arm__) || defined(__thumb__)
+    for (;;) {
+        platform_feed_watchdog();
+        platform_recovery_idle();
+    }
+#endif
+}

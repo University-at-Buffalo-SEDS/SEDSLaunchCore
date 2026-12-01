@@ -68,6 +68,34 @@ Except for `stm32h7_external_basic`, these templates are intentionally not board
 starting points with placeholder flash drivers, conservative vector validation,
 and linker memory regions that must be adjusted for the exact part number.
 
+## Bootloader time base
+
+The STM32 HAL's flash, ICACHE and HASH waits time out in milliseconds through
+`HAL_GetTick()`. In a bootloader without SysTick it must still be a real
+clock: compile `bootloader/drivers/cortex_m/dwt_tick.c`, call
+`launchcore_dwt_init()` early, and return
+`launchcore_dwt_millis(SystemCoreClock)` (or define
+`LAUNCHCORE_DWT_HAL_HEADER` to get the HAL overrides). A counter that advances
+once per call is not a clock: the HAL's 1 ms ICACHE invalidation wait expires
+after two polls, and a 1 s flash wait after about a thousand, which on a
+dual-bank part (the CPU keeps running while bank 2 erases) is far shorter than
+a page erase. The commit then reports an erase failure after the page was
+erased; the bootloader goes to recovery (DAQ, 2026-11-30).
+
+## Recovery without a transport
+
+A board without LCRP (or its own `launchcore_recovery_run()`) holds in
+`launchcore_recovery_hold()` when nothing can boot. Override
+`platform_recovery_idle()` to show it (an LED blink code); keep it short, it
+runs in a loop that also feeds the watchdog. See
+[boot_flow.md](boot_flow.md#recovery).
+
+## Factory flash
+
+Pass `--metadata1-base` and `--metadata-size` to `mkfactory.py`, and erase
+both metadata pages (with the persistent store) in the board's factory flash;
+see [flashing.md](flashing.md#factory-images-on-internal-flash-boards).
+
 ## Signatures (required decision)
 
 Every 3.0 board chooses, explicitly, one of:

@@ -41,6 +41,19 @@ host tools move together; see [docs/migration.md](docs/migration.md).
 
 ### Added
 
+- Adoption of a newly flashed image: a valid image in Slot A that the newest
+  metadata record does not name (factory or SWD flash over an older record)
+  becomes a pending trial instead of going to recovery; signature and
+  integrity checks as at boot, bounded by `max_boot_attempts`, never
+  re-adopted after rejection, skipped for blank metadata and while an update
+  or recovery owns the slot. Weak policy hook `launchcore_adopt_image_allowed()`.
+- `launchcore_recovery_hold()`: the bootloader never returns from `main()`;
+  it feeds the watchdog and calls `platform_recovery_idle()` while in recovery.
+- `mkfactory.py --metadata1-base/--metadata-size`: the factory image covers
+  both metadata pages (metadata1 as 0xFF), so flashing it clears a stale record.
+- `tools/launchcore_flash_layout.py`: factory erase ranges (both metadata pages
+  and the persistent store) and programmer arguments from `board_config.h`.
+
 - Ed25519 verification in `ed25519_verify.c` with two backends: Monocypher
   4.0.2 (default, BSD-2-Clause/CC0, ~11 KiB, milliseconds) and a compact one
   on TweetNaCl (public domain, ~6 KiB, ~0.6 s on a 170 MHz M4) for small
