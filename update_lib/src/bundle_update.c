@@ -1,6 +1,7 @@
 #include "launchcore/bundle.h"
 #include "launchcore/config.h"
 #include "launchcore/image.h"
+#include "launchcore/signing.h"
 #include "launchcore/metadata.h"
 #include "launchcore/storage.h"
 #include "launchcore/update.h"
@@ -85,6 +86,12 @@ launchcore_status_t launchcore_bundle_update_finish(void)
         return LAUNCHCORE_ERR_BAD_IMAGE;
     }
     if (bundle.bootloader_size != 0u && !validate_bootloader_artifact(&bundle)) return LAUNCHCORE_ERR_BAD_IMAGE;
+    /* Refuse early what the bootloader would refuse: an unsigned bootloader
+     * for a signing build, a signed one for a no-sign build. */
+    if (bundle.bootloader_size != 0u &&
+        !launchcore_bootloader_signature_size_ok(bundle.bootloader_signature_size)) {
+        return LAUNCHCORE_ERR_BAD_IMAGE;
+    }
 
     launchcore_image_header_t app_header;
     if (bundle.app_size != 0u) {
@@ -95,6 +102,7 @@ launchcore_status_t launchcore_bundle_update_finish(void)
             return LAUNCHCORE_ERR_FLASH;
         }
         if (launchcore_image_validate_header(&app_header) != LAUNCHCORE_IMAGE_OK ||
+            launchcore_image_check_signing_policy(&app_header) != LAUNCHCORE_IMAGE_OK ||
             app_header.header_size > bundle.app_size ||
             app_header.image_size != bundle.app_size - app_header.header_size ||
             launchcore_image_validate_stored(&app_header, app_addr + app_header.header_size) != LAUNCHCORE_IMAGE_OK ||

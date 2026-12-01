@@ -91,6 +91,7 @@ int main(void)
     uint8_t sig[64] = {0};
     assert(!launchcore_bootloader_authenticate(sha, 2u, 100u, sig, 64u));
     assert(!launchcore_bootloader_authenticate(sha, 2u, 100u, sig, 1u));
+    assert(launchcore_bootloader_signature_size_ok(0u) && !launchcore_bootloader_signature_size_ok(64u));
     puts("signing_nosign: ok");
     return 0;
 }

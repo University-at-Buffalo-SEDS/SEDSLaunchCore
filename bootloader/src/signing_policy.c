@@ -57,6 +57,11 @@ launchcore_image_status_t launchcore_image_check_signing_policy(const launchcore
     return LAUNCHCORE_IMAGE_OK;
 }
 
+bool launchcore_bootloader_signature_size_ok(uint32_t signature_len)
+{
+    return signature_len == (LAUNCHCORE_SIGNING ? LAUNCHCORE_ED25519_SIGNATURE_SIZE : 0u);
+}
+
 #if !LAUNCHCORE_SIGNING
 size_t launchcore_signing_key_ids(uint32_t *ids, size_t max)
 {

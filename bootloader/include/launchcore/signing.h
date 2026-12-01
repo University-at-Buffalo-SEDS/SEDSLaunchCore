@@ -80,6 +80,10 @@ void launchcore_signing_image_message(const launchcore_image_header_t *header,
  * no-sign builds need LAUNCHCORE_IMAGE_FLAG_SIGNED clear. */
 launchcore_image_status_t launchcore_image_check_signing_policy(const launchcore_image_header_t *header);
 
+/* Flags-only policy for a bootloader bundle's signature length: 64 on
+ * signing builds, 0 on no-sign builds (application and bootloader). */
+bool launchcore_bootloader_signature_size_ok(uint32_t signature_len);
+
 /* Full policy check of a header whose payload hash has already been checked
  * (launchcore_image_validate_stored): the policy above plus, in signing
  * builds, the Ed25519 signature. Bootloader only. */

@@ -447,6 +447,8 @@ static void test_boot_fallback(void)
 int main(void)
 {
     assert(launchcore_signing_mode() == LAUNCHCORE_SIGNING_MODE_ED25519);
+    /* Application-side bundle pre-check (bundle_update.c). */
+    assert(launchcore_bootloader_signature_size_ok(64u) && !launchcore_bootloader_signature_size_ok(0u));
     assert(launchcore_storage_init() == LAUNCHCORE_STORAGE_OK);
     launchcore_metadata_t md;
     launchcore_metadata_init_default(&md);
