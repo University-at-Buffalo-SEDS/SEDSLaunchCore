@@ -1,0 +1,8 @@
+# Python packages for LaunchCore's host tools (launchcore_keys.py,
+# launchcore_sign.py, launchcore_flash.py, launchcore_recover.py). The tools
+# install these into <LaunchCore>/.venv (or $LAUNCHCORE_VENV) on first use;
+# see tools/launchcore_venv.py. Boards with their own build venv can add this
+# file to it instead.
+cryptography==50.0.2
+argon2-cffi==25.1.0
+pyserial==3.5
