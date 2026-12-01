@@ -1,8 +1,35 @@
-# Migrating boards to LaunchCore 3.0.0
+# Migrating boards from LaunchCore 2.0.0 to 3.0.0
 
 3.0.0 is a major release: signatures are on by default. Bootloader,
 application and host tools move together (the whole stack is updated at once;
 no mixed 2.x/3.0 operation is supported).
+
+## Installing 3.0 on a board: wired factory flash
+
+The first 3.0 bootloader goes onto every board over the wire (SWD with
+STM32_Programmer_CLI, st-flash, OpenOCD or J-Link; the ROM DFU loader with
+BOOT0 where the board has it), as a full factory flash: bootloader, signed
+application image, both metadata pages erased and the persistent store erased
+unless it is deliberately kept. It cannot arrive over the air or over LCRP:
+
+- 2.x bootloader-update bundles carry an HMAC signature (or none), 3.0
+  bundles an Ed25519 signature over a different message, and several boards
+  (DAQ among them) never used bootloader bundles at all;
+- a 3.0 signing bootloader refuses the unsigned 2.x application, so the
+  bootloader and a signed application have to be written together;
+- a 2.x factory image covers only metadata0; a record an older firmware left
+  in metadata1 (any sequence above 1) wins over the factory record and names
+  an image that is no longer in Slot A. The 3.0 factory flow erases both
+  metadata pages (step 8 below), and a 3.0 bootloader would also adopt the
+  new image ([Adoption](#adoption-of-newly-flashed-images)), but a 2.x
+  bootloader does neither.
+
+External-flash boards (H7) use `launchcore_flash.py --stage all`: the SWD
+stage writes the bootloader and erases the metadata sectors, LCRP then
+installs the signed application and the provisioning record
+([flashing.md](flashing.md)). After this first wired flash, application
+updates (OTA, LCRP) and later bootloader-update bundles signed with the team
+key work as before.
 
 ## What every board must do
 
@@ -61,6 +88,66 @@ no mixed 2.x/3.0 operation is supported).
    ([flashing.md](flashing.md#factory-images-on-internal-flash-boards)).
 9. **Give the bootloader a real `HAL_GetTick()`** (DWT, `dwt_tick.c`) instead
    of a per-call counter ([porting_guide.md](porting_guide.md#bootloader-time-base)).
+
+## Team key and passphrase
+
+One Ed25519 key signs every board's bootloaders, images and provisioning
+blobs ([key_management.md](key_management.md)):
+
+- `keys/seds-signing.pub` (key id `0x8c831a93`, fingerprint
+  `SHA256:931a838c8477e3bccb9dcf49d8ff39c3`) is copied into each board
+  repository and built into every signing bootloader
+  (`launchcore_enable_signing(TARGET <bootloader> KEYS keys/seds-signing.pub)`).
+  `launchcore_keys.py check-pub --key-file keys/seds-signing.lckey --pub
+  <board>/keys/seds-signing.pub` confirms a copy belongs to the key.
+- `keys/seds-signing.lckey` is the private key, encrypted (Argon2id +
+  ChaCha20-Poly1305). Only its passphrase is secret; never copy the key out
+  decrypted. Boards sign with the LaunchCore checkout's file (or the one given
+  with `--key-file`).
+- The passphrase comes from, in order: `--passphrase-fd`/`--passphrase-file`
+  or `LAUNCHCORE_KEY_PASSPHRASE_FD`/`_FILE`, the OS password store, then the
+  terminal prompt. On a personal machine, `launchcore_keys.py remember
+  --key-file keys/seds-signing.lckey` stores it once (macOS Keychain, Windows
+  Credential Manager, Linux Secret Service); `forget` removes it, `info`
+  shows whether it is stored, `--no-keyring` or `LAUNCHCORE_NO_KEYRING=1`
+  ignores it. A typed passphrase that opens the key is offered for saving
+  (`[y/N/never]`). Never remember it on shared lab machines, CI runners or
+  build servers.
+- Simulator and CI builds do not need the passphrase: boards' simulator
+  builds create a throwaway test key in the build tree and refuse it outside
+  simulator builds.
+- The tools that need `cryptography`, `argon2-cffi` and `keyring` create a
+  pinned `.venv` on first use (`uv` when installed, else `python3 -m venv`;
+  `LAUNCHCORE_VENV=DIR` to relocate, `LAUNCHCORE_NO_VENV=1` to manage
+  packages yourself).
+
+## Adoption of newly flashed images
+
+A 3.0 bootloader compares the image hash in Slot A's header with the hash the
+newest metadata record names ([boot_flow.md](boot_flow.md#adopting-a-newly-flashed-image)):
+
+- A **different, valid** image (header, slot base, CRC-32, SHA-256 and, on a
+  signing bootloader, a signature by a built-in key) is adopted as a
+  **pending** trial with `boot_attempts` 0. The application's
+  `launchcore_confirm_boot()` confirms it as after an OTA; an application-only
+  SWD flash of a signed image therefore needs no metadata erase.
+- An image that uses up `max_boot_attempts` without confirming marks the slot
+  bad with `LAUNCHCORE_METADATA_FLAG_SLOT_A_TRIAL_FAILED` and is never adopted
+  again (no boot loop); flashing a different image starts a new trial.
+- A slot marked bad for any other reason (an unsigned, foreign-key or corrupt
+  image flashed over a good one) is restored by re-flashing the image the
+  record still names: it is adopted again as a pending trial, so a board
+  without a recovery link comes back with an SWD flash.
+- Unsigned or foreign-key images (on signing bootloaders) and corrupt or
+  wrong-slot images (on every build) are never adopted; the slot is rejected
+  and the bootloader holds in recovery.
+- Adoption is skipped for blank metadata (external-flash factory flow: wait
+  in recovery), while an update or recovery owns the slot, while another slot
+  is pending, and when the weak `launchcore_adopt_image_allowed()` hook says
+  no (the place for an anti-rollback floor; by default older images are
+  adopted).
+- Adoption never marks an image confirmed and gives SWD access nothing it did
+  not already have.
 
 ## Behaviour changes
 

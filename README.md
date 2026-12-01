@@ -1,7 +1,7 @@
 # SEDS LaunchCore
 
-Current stable release: **v2.0.0**. CMake consumers should fetch the
-`v2.0.0` tag rather than a development commit. Public interfaces and image
+Current stable release: **v3.0.0**. CMake consumers should fetch the
+`v3.0.0` tag rather than a development commit. Public interfaces and image
 format changes are recorded in [`CHANGELOG.md`](CHANGELOG.md); board
 migration notes are in [`docs/migration.md`](docs/migration.md).
 

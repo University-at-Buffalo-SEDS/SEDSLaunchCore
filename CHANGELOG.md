@@ -2,12 +2,23 @@
 
 ## Unreleased
 
-Major release (3.0.0): signed firmware by default, encrypted signing keys,
-device provisioning through the bootloader, and a generic bootloader flash
-tool for internal- and external-flash boards. Bootloader, application and
-host tools move together; see [docs/migration.md](docs/migration.md).
+## 3.0.0
+
+Major release: signed firmware by default (Ed25519, one team-wide key in an
+encrypted key file), device provisioning through the bootloader, a generic
+bootloader flash tool for internal- and external-flash boards, hardware CRC-32
+and SHA-256 on the STM32 CRC unit and HASH peripheral, verify-at-boot,
+adoption of newly flashed images and factory images that clear both metadata
+pages. The image header layout and version, the metadata format and the
+persistent-store layouts are unchanged (`reserved0` became
+`signature_key_id`; new flag bits only).
 
 ### Breaking changes / migration
+
+Bootloader, application and host tools move to 3.0.0 together; no mixed
+2.x/3.0 operation is supported. The first 3.0 bootloader goes onto every
+board with a wired (SWD) factory flash. Step-by-step board notes are in
+[docs/migration.md](docs/migration.md).
 
 - `LAUNCHCORE_SIGNING` defaults to 1: bootloaders accept only images,
   bundles and provisioning records signed with Ed25519 by a built-in public
@@ -23,7 +34,7 @@ host tools move together; see [docs/migration.md](docs/migration.md).
   `platform_verify_bootloader_signature()`.
 - Image header `reserved0` is now `signature_key_id`; new flag
   `LAUNCHCORE_IMAGE_FLAG_NOSIGN`; new image statuses `ERR_UNSIGNED`,
-  `ERR_SIGNATURE`, `ERR_SIGNING_MODE`; update reason `UNSIGNED` (13); recovery
+  `ERR_SIGNATURE`; update reason `UNSIGNED` (13); recovery
   statuses `SIGNATURE` (7), `ROLLBACK` (8), `DEVICE` (9).
 - Bundle bootloader signatures cover the SHA-256, version and size; size 0
   means unsigned. `mkbundle.py --bootloader` needs `--sign-key`,
@@ -38,6 +49,13 @@ host tools move together; see [docs/migration.md](docs/migration.md).
   `crc32_stm32.c` (the CRC unit) instead of `crc32.c`. Board CMake that lists
   core sources swaps `crc32.c` for `crc32_stm32.c` in the bootloader and the
   application (`launchcore_select_crc32_backend()`).
+- The bootloader never returns from `main()`; a board whose startup code
+  relied on the return (idle loop after `main()`) gets
+  `launchcore_recovery_hold()` instead.
+- Factory images and factory flashes must clear both metadata pages
+  (`mkfactory.py --metadata1-base/--metadata-size`,
+  `tools/launchcore_flash_layout.py`); a factory image covering only
+  metadata0 can lose to an older record in metadata1.
 
 ### Added
 
@@ -47,7 +65,14 @@ host tools move together; see [docs/migration.md](docs/migration.md).
   integrity checks as at boot, bounded by `max_boot_attempts`, never
   re-adopted after its trial failed (`LAUNCHCORE_METADATA_FLAG_SLOT_A/B_TRIAL_FAILED`),
   skipped for blank metadata and while an update or recovery owns the slot.
-  Weak policy hook `launchcore_adopt_image_allowed()`.
+  Weak policy hook `launchcore_adopt_image_allowed()`. A slot marked bad for
+  any other reason (an unsigned, foreign-key or corrupt image flashed over a
+  good one) is restored by re-flashing the image the record still names, so a
+  board without a recovery link comes back with an SWD flash.
+- Team signing key in the repository: `keys/seds-signing.lckey` (encrypted
+  with Argon2id and ChaCha20-Poly1305) and `keys/seds-signing.pub` (key id
+  `0x8c831a93`, `SHA256:931a838c8477e3bccb9dcf49d8ff39c3`). Only the
+  passphrase is secret.
 - `launchcore_recovery_hold()`: the bootloader never returns from `main()`;
   it feeds the watchdog and calls `platform_recovery_idle()` while in recovery.
 - `mkfactory.py --metadata1-base/--metadata-size`: the factory image covers
@@ -97,7 +122,14 @@ host tools move together; see [docs/migration.md](docs/migration.md).
   `allow_rdp2` and a typed phrase); dry-run mode; JSON board profiles with
   examples.
 - `tools/launchcore_venv.py` and pinned `tools/requirements.txt`: tools create
-  `.venv` (uv when available) and install their packages on first use.
+  `.venv` (uv when available) and install their packages on first use
+  (`LAUNCHCORE_VENV` to relocate, `LAUNCHCORE_NO_VENV=1` to opt out). A failed
+  uv install retries without the uv cache, then with the venv's pip; when
+  `uv venv` itself fails the venv is created with `python3 -m venv`.
+- Applications link only `signing_policy.c` (flags-only checks) and need
+  neither the Ed25519 verifier nor a key table;
+  `launchcore_bundle_update_finish()` refuses a bundle the bootloader would
+  refuse (unsigned or wrongly sized bootloader signature) before the reset.
 - `stm32h7_external_basic`: provisioning region (sector 6) and device UID.
 - Hardware CRC-32 (`crc32_stm32.c`, `launchcore/crc32_stm32.h`) on the STM32
   CRC unit of every G4, H5, H7 and U5, register level (CMSIS header only):
@@ -117,6 +149,12 @@ host tools move together; see [docs/migration.md](docs/migration.md).
   templates); `launchcore_select_crc32_backend()` and
   `LAUNCHCORE_CRC32_SOFTWARE_SOURCE`/`LAUNCHCORE_CRC32_STM32_SOURCE` for board
   CMake.
+- `cortex_m/dwt_tick.c` uses 32-bit arithmetic only (no 64-bit division),
+  for bootloaders that use it as `HAL_GetTick()`; the porting guide explains
+  why a per-call counter is not a bootloader time base.
+- Key passphrases may contain short words in addition to the five words of
+  three or more letters.
+- The vendored TweetNaCl builds without warnings on GCC 15.
 - The HASH SHA-256 backend passes runs of whole blocks from word-aligned
   buffers to the HAL in one call instead of one call per 64-byte block, and
   the validation chunk buffers are word aligned.
