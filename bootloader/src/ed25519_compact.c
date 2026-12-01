@@ -28,6 +28,9 @@
 #pragma GCC diagnostic ignored "-Wparentheses"
 #if !defined(__clang__)
 #pragma GCC diagnostic ignored "-Wmissing-declarations"
+#if __GNUC__ >= 15
+#pragma GCC diagnostic ignored "-Wunterminated-string-initialization"
+#endif
 #endif
 #endif
 #include "tweetnacl.c"
