@@ -36,6 +36,11 @@ typedef struct {
     uint32_t slot_erase_size;
     bool slot_b_is_delta;
     bool supports_xip;
+    /* Provisioning record (launchcore/provision.h): whole erase units of
+     * INTERNAL flash (erased by an RDP regression), apart from every other
+     * region and outside the application's writable windows. 0: none. */
+    uint32_t provision_base;
+    uint32_t provision_size;
 } launchcore_storage_layout_t;
 
 typedef struct {

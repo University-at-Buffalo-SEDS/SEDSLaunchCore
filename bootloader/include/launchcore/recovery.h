@@ -17,6 +17,8 @@ typedef enum {
     /* A provisioning record older than (or as old as, but different from) the
      * stored one (8). */
     LAUNCHCORE_RECOVERY_ERR_ROLLBACK,
+    /* A provisioning record bound to another device (9). */
+    LAUNCHCORE_RECOVERY_ERR_DEVICE,
 } launchcore_recovery_status_t;
 
 launchcore_recovery_status_t launchcore_recovery_handle_command(const char *command, char *response, size_t response_len);

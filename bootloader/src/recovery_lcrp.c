@@ -5,6 +5,8 @@
 #include "launchcore/recovery_lcrp.h"
 #include "launchcore/image.h"
 #include "launchcore/metadata.h"
+#include "launchcore/provision.h"
+#include "launchcore/signing.h"
 #include "launchcore/storage.h"
 #include <string.h>
 
@@ -105,28 +107,52 @@ static bool read_frame(launchcore_lcrp_t *lcrp, launchcore_lcrp_frame_t *frame, 
     }
 }
 
-void launchcore_lcrp_encode_response(uint8_t out[LAUNCHCORE_LCRP_HEADER_SIZE + LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE],
-    uint8_t opcode, uint32_t status, uint32_t expected_offset, uint32_t slot_size)
+size_t launchcore_lcrp_encode_response_ex(uint8_t out[LAUNCHCORE_LCRP_HEADER_SIZE + LAUNCHCORE_LCRP_RESPONSE_MAX_PAYLOAD],
+    uint8_t opcode, uint32_t status, uint32_t expected_offset, uint32_t slot_size,
+    const uint8_t *extra, size_t extra_len)
 {
+    if (extra == NULL || extra_len > LAUNCHCORE_LCRP_RESPONSE_MAX_PAYLOAD - LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE) {
+        extra_len = 0u;
+    }
+    size_t payload = LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE + extra_len;
     put_le32(&out[0], LAUNCHCORE_LCRP_MAGIC);
     out[4] = LAUNCHCORE_LCRP_VERSION;
     out[5] = (uint8_t)(opcode | LAUNCHCORE_LCRP_RESPONSE_FLAG);
-    out[6] = LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE;
+    out[6] = (uint8_t)payload;
     out[7] = 0u;
     put_le32(&out[8], status);
     put_le32(&out[16], expected_offset);
     put_le32(&out[20], slot_size);
+    if (extra_len != 0u) memcpy(&out[24], extra, extra_len);
     uint32_t crc = launchcore_crc32(out, LAUNCHCORE_LCRP_CRC_OFFSET);
-    crc = launchcore_crc32_update(crc, &out[16], LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE);
+    crc = launchcore_crc32_update(crc, &out[16], payload);
     put_le32(&out[12], crc);
+    return LAUNCHCORE_LCRP_HEADER_SIZE + payload;
 }
 
-static void send_response(const launchcore_lcrp_t *lcrp, uint8_t opcode, launchcore_recovery_status_t status)
+void launchcore_lcrp_encode_response(uint8_t out[LAUNCHCORE_LCRP_HEADER_SIZE + LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE],
+    uint8_t opcode, uint32_t status, uint32_t expected_offset, uint32_t slot_size)
 {
-    uint8_t frame[LAUNCHCORE_LCRP_HEADER_SIZE + LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE];
-    launchcore_lcrp_encode_response(frame, opcode, (uint32_t)status, lcrp->expected_offset,
-        launchcore_slot_size(LAUNCHCORE_SLOT_A));
-    lcrp->port->write(frame, sizeof(frame));
+    uint8_t frame[LAUNCHCORE_LCRP_HEADER_SIZE + LAUNCHCORE_LCRP_RESPONSE_MAX_PAYLOAD];
+    size_t len = launchcore_lcrp_encode_response_ex(frame, opcode, status, expected_offset, slot_size, NULL, 0u);
+    memcpy(out, frame, len);
+}
+
+typedef struct {
+    uint8_t data[LAUNCHCORE_LCRP_RESPONSE_MAX_PAYLOAD - LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE];
+    size_t len;
+    uint32_t expected_offset; /* reported instead of the install offset when set */
+    bool override_offset;
+} lcrp_extra_t;
+
+static void send_response(const launchcore_lcrp_t *lcrp, uint8_t opcode, launchcore_recovery_status_t status,
+    const lcrp_extra_t *extra)
+{
+    uint8_t frame[LAUNCHCORE_LCRP_HEADER_SIZE + LAUNCHCORE_LCRP_RESPONSE_MAX_PAYLOAD];
+    size_t len = launchcore_lcrp_encode_response_ex(frame, opcode, (uint32_t)status,
+        extra->override_offset ? extra->expected_offset : lcrp->expected_offset,
+        launchcore_slot_size(LAUNCHCORE_SLOT_A), extra->data, extra->len);
+    lcrp->port->write(frame, len);
     if (lcrp->port->flush != NULL) lcrp->port->flush();
     feed(lcrp);
 }
@@ -161,8 +187,135 @@ static launchcore_recovery_status_t handle_data(launchcore_lcrp_t *lcrp, const l
     return status;
 }
 
+static void extra_le32(lcrp_extra_t *extra, uint32_t value)
+{
+    put_le32(&extra->data[extra->len], value);
+    extra->len += 4u;
+}
+
+static void extra_bytes(lcrp_extra_t *extra, const uint8_t *data, size_t len)
+{
+    memcpy(&extra->data[extra->len], data, len);
+    extra->len += len;
+}
+
+/* CAPS (revision 2): what this bootloader is and supports. */
+static void fill_caps(lcrp_extra_t *extra)
+{
+    const launchcore_storage_driver_t *storage = launchcore_storage_driver();
+    const launchcore_storage_layout_t *layout = storage != NULL && storage->layout != NULL ? storage->layout() : NULL;
+    uint8_t uid[LAUNCHCORE_PROVISION_UID_SIZE];
+    memset(uid, 0, sizeof(uid));
+    bool have_uid = launchcore_platform_device_uid(uid);
+    uint32_t features = LAUNCHCORE_LCRP_FEATURE_FINISH_STAY | (have_uid ? LAUNCHCORE_LCRP_FEATURE_DEVICE_UID : 0u);
+#if LAUNCHCORE_LCRP_PROVISION
+    if (layout != NULL && layout->provision_size != 0u) features |= LAUNCHCORE_LCRP_FEATURE_PROVISION;
+#endif
+    uint32_t ids[4] = {0u, 0u, 0u, 0u};
+    size_t key_count = launchcore_signing_key_ids(ids, 4u);
+    extra_le32(extra, LAUNCHCORE_LCRP_REVISION | (features << 16));
+    extra_le32(extra, LAUNCHCORE_BOOTLOADER_VERSION);
+    extra_le32(extra, launchcore_slot_base(LAUNCHCORE_SLOT_A));
+    extra_le32(extra, LAUNCHCORE_LCRP_WRITE_ALIGN);
+    extra_le32(extra, (uint32_t)launchcore_signing_mode() | ((uint32_t)(key_count > 255u ? 255u : key_count) << 8) |
+        ((uint32_t)LAUNCHCORE_PROVISION_MAX_SIZE << 16));
+    for (size_t i = 0; i < 4u; ++i) extra_le32(extra, ids[i]);
+    extra_bytes(extra, uid, sizeof(uid));
+}
+
+#if LAUNCHCORE_LCRP_PROVISION
+static launchcore_recovery_status_t provision_status(launchcore_provision_status_t status)
+{
+    switch (status) {
+    case LAUNCHCORE_PROVISION_OK: return LAUNCHCORE_RECOVERY_OK;
+    case LAUNCHCORE_PROVISION_ERR_FORMAT: return LAUNCHCORE_RECOVERY_ERR_ARG;
+    case LAUNCHCORE_PROVISION_ERR_SIGNATURE: return LAUNCHCORE_RECOVERY_ERR_SIGNATURE;
+    case LAUNCHCORE_PROVISION_ERR_DEVICE: return LAUNCHCORE_RECOVERY_ERR_DEVICE;
+    case LAUNCHCORE_PROVISION_ERR_ROLLBACK: return LAUNCHCORE_RECOVERY_ERR_ROLLBACK;
+    case LAUNCHCORE_PROVISION_ERR_STORAGE: return LAUNCHCORE_RECOVERY_ERR_STORAGE;
+    case LAUNCHCORE_PROVISION_ERR_UNSUPPORTED: return LAUNCHCORE_RECOVERY_ERR_COMMAND;
+    default: return LAUNCHCORE_RECOVERY_ERR_BAD_STATE;
+    }
+}
+
+/* PROV_STATUS / PROV_COMMIT payload: state (0 none, 1 valid, 2 corrupt,
+ * 3 unsupported), sequence, size, key id, SHA-256 of the blob. Never the
+ * record itself. */
+static void fill_provision_status(lcrp_extra_t *extra)
+{
+    launchcore_provision_info_t info;
+    memset(&info, 0, sizeof(info));
+    launchcore_provision_status_t status = launchcore_provision_info(&info);
+    uint32_t state = status == LAUNCHCORE_PROVISION_OK ? 1u : status == LAUNCHCORE_PROVISION_ERR_NONE ? 0u :
+        status == LAUNCHCORE_PROVISION_ERR_UNSUPPORTED ? 3u : 2u;
+    extra_le32(extra, state);
+    extra_le32(extra, info.sequence);
+    extra_le32(extra, info.blob_size);
+    extra_le32(extra, info.key_id);
+    extra_bytes(extra, info.sha256, sizeof(info.sha256));
+}
+
+static void provision_reset(launchcore_lcrp_t *lcrp)
+{
+    memset(lcrp->provision, 0, sizeof(lcrp->provision)); /* may hold secrets */
+    lcrp->provision_active = false;
+    lcrp->provision_size = 0u;
+    lcrp->provision_offset = 0u;
+}
+
+static launchcore_recovery_status_t handle_provision(launchcore_lcrp_t *lcrp, const launchcore_lcrp_frame_t *frame,
+    lcrp_extra_t *extra)
+{
+    launchcore_recovery_status_t status = LAUNCHCORE_RECOVERY_ERR_BAD_STATE;
+    const launchcore_storage_driver_t *storage = launchcore_storage_driver();
+    const launchcore_storage_layout_t *layout = storage != NULL && storage->layout != NULL ? storage->layout() : NULL;
+    if (layout == NULL || layout->provision_size == 0u) return LAUNCHCORE_RECOVERY_ERR_COMMAND;
+    switch (frame->opcode) {
+    case LAUNCHCORE_LCRP_OP_PROV_BEGIN:
+        provision_reset(lcrp);
+        if (frame->length != 0u) {
+            status = LAUNCHCORE_RECOVERY_ERR_ARG;
+        } else if (frame->offset < LAUNCHCORE_PROVISION_MIN_SIZE || frame->offset > LAUNCHCORE_PROVISION_MAX_SIZE) {
+            status = LAUNCHCORE_RECOVERY_ERR_NO_SPACE;
+        } else {
+            lcrp->provision_active = true;
+            lcrp->provision_size = frame->offset;
+            status = LAUNCHCORE_RECOVERY_OK;
+        }
+        break;
+    case LAUNCHCORE_LCRP_OP_PROV_DATA:
+        if (lcrp->provision_active && frame->length != 0u && frame->offset == lcrp->provision_offset &&
+            frame->length <= lcrp->provision_size - lcrp->provision_offset) {
+            memcpy(&lcrp->provision[LAUNCHCORE_PROVISION_PREFIX + frame->offset], lcrp->payload, frame->length);
+            lcrp->provision_offset += frame->length;
+            status = LAUNCHCORE_RECOVERY_OK;
+        }
+        break;
+    case LAUNCHCORE_LCRP_OP_PROV_COMMIT:
+        if (frame->length != 0u) {
+            status = LAUNCHCORE_RECOVERY_ERR_ARG;
+        } else if (lcrp->provision_active && lcrp->provision_offset == lcrp->provision_size) {
+            status = provision_status(launchcore_provision_install(lcrp->provision, lcrp->provision_size));
+            provision_reset(lcrp);
+            fill_provision_status(extra);
+        }
+        break;
+    case LAUNCHCORE_LCRP_OP_PROV_STATUS:
+        status = frame->length == 0u ? LAUNCHCORE_RECOVERY_OK : LAUNCHCORE_RECOVERY_ERR_ARG;
+        if (status == LAUNCHCORE_RECOVERY_OK) fill_provision_status(extra);
+        break;
+    default:
+        break;
+    }
+    extra->override_offset = true;
+    extra->expected_offset = lcrp->provision_offset;
+    return status;
+}
+#endif
+
 /* Execute one frame; sets *reset when the board must reset after answering. */
-static launchcore_recovery_status_t handle_frame(launchcore_lcrp_t *lcrp, const launchcore_lcrp_frame_t *frame, bool *reset)
+static launchcore_recovery_status_t handle_frame(launchcore_lcrp_t *lcrp, const launchcore_lcrp_frame_t *frame, bool *reset,
+    lcrp_extra_t *extra)
 {
     launchcore_recovery_status_t status = LAUNCHCORE_RECOVERY_ERR_COMMAND;
     *reset = false;
@@ -190,11 +343,12 @@ static launchcore_recovery_status_t handle_frame(launchcore_lcrp_t *lcrp, const 
         status = handle_data(lcrp, frame);
         break;
     case LAUNCHCORE_LCRP_OP_FINISH:
-        status = frame->length == 0u ? launchcore_recovery_install_finish() : LAUNCHCORE_RECOVERY_ERR_ARG;
+        status = frame->length == 0u && (frame->offset & ~LAUNCHCORE_LCRP_FINISH_STAY) == 0u ?
+            launchcore_recovery_install_finish() : LAUNCHCORE_RECOVERY_ERR_ARG;
         if (status == LAUNCHCORE_RECOVERY_OK) {
             lcrp->install_active = false;
             status = clear_recovery_request();
-            *reset = status == LAUNCHCORE_RECOVERY_OK;
+            *reset = status == LAUNCHCORE_RECOVERY_OK && (frame->offset & LAUNCHCORE_LCRP_FINISH_STAY) == 0u;
         }
         break;
     case LAUNCHCORE_LCRP_OP_ABORT:
@@ -206,6 +360,18 @@ static launchcore_recovery_status_t handle_frame(launchcore_lcrp_t *lcrp, const 
         status = frame->length == 0u ? LAUNCHCORE_RECOVERY_OK : LAUNCHCORE_RECOVERY_ERR_ARG;
         *reset = status == LAUNCHCORE_RECOVERY_OK;
         break;
+    case LAUNCHCORE_LCRP_OP_CAPS:
+        status = frame->length == 0u ? LAUNCHCORE_RECOVERY_OK : LAUNCHCORE_RECOVERY_ERR_ARG;
+        if (status == LAUNCHCORE_RECOVERY_OK) fill_caps(extra);
+        break;
+#if LAUNCHCORE_LCRP_PROVISION
+    case LAUNCHCORE_LCRP_OP_PROV_BEGIN:
+    case LAUNCHCORE_LCRP_OP_PROV_DATA:
+    case LAUNCHCORE_LCRP_OP_PROV_COMMIT:
+    case LAUNCHCORE_LCRP_OP_PROV_STATUS:
+        status = handle_provision(lcrp, frame, extra);
+        break;
+#endif
     default:
         break;
     }
@@ -240,8 +406,10 @@ launchcore_lcrp_result_t launchcore_lcrp_poll(launchcore_lcrp_t *lcrp, uint32_t 
         if (!read_frame(lcrp, &frame, use_deadline, deadline)) return LAUNCHCORE_LCRP_IDLE;
     }
     bool reset;
-    launchcore_recovery_status_t status = handle_frame(lcrp, &frame, &reset);
-    send_response(lcrp, frame.opcode, status);
+    lcrp_extra_t extra;
+    memset(&extra, 0, sizeof(extra));
+    launchcore_recovery_status_t status = handle_frame(lcrp, &frame, &reset, &extra);
+    send_response(lcrp, frame.opcode, status, &extra);
     return reset ? LAUNCHCORE_LCRP_RESET_PENDING : LAUNCHCORE_LCRP_HANDLED;
 }
 

@@ -15,6 +15,7 @@
  */
 
 #include "launchcore/config.h"
+#include "launchcore/provision.h"
 #include "launchcore/recovery.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -64,14 +65,25 @@
 #define LAUNCHCORE_LCRP_POLL_MS 10u
 #endif
 
+/* 1: serve PROV_BEGIN/PROV_DATA/PROV_COMMIT/PROV_STATUS (provisioning
+ * record, launchcore/provision.h); needs provision.c and provision_install.c
+ * and costs LAUNCHCORE_PROVISION_MAX_SIZE + 48 bytes of RAM in the LCRP
+ * instance. 0: those opcodes answer "unknown command". */
+#ifndef LAUNCHCORE_LCRP_PROVISION
+#define LAUNCHCORE_LCRP_PROVISION 1
+#endif
+
 /* Wire constants. All fields are little endian. */
 #define LAUNCHCORE_LCRP_MAGIC 0x5052434Cu /* "LCRP" on the wire */
-#define LAUNCHCORE_LCRP_VERSION 1u
+#define LAUNCHCORE_LCRP_VERSION 1u     /* frame format; unchanged by revision 2 */
+#define LAUNCHCORE_LCRP_REVISION 2u    /* command set, reported by CAPS */
 #define LAUNCHCORE_LCRP_HEADER_SIZE 16u
 #define LAUNCHCORE_LCRP_CRC_OFFSET 12u
 #define LAUNCHCORE_LCRP_MAX_PAYLOAD 256u
 #define LAUNCHCORE_LCRP_RESPONSE_FLAG 0x80u
 #define LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE 8u
+/* Longest response payload (CAPS). */
+#define LAUNCHCORE_LCRP_RESPONSE_MAX_PAYLOAD (LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE + 52u)
 #define LAUNCHCORE_LCRP_WAIT_FOREVER UINT32_MAX
 
 enum {
@@ -81,7 +93,22 @@ enum {
     LAUNCHCORE_LCRP_OP_FINISH = 4u,
     LAUNCHCORE_LCRP_OP_ABORT = 5u,
     LAUNCHCORE_LCRP_OP_RESET = 6u,
+    /* Revision 2. Old bootloaders answer these with status 1 (unknown). */
+    LAUNCHCORE_LCRP_OP_CAPS = 7u,
+    LAUNCHCORE_LCRP_OP_PROV_BEGIN = 8u,
+    LAUNCHCORE_LCRP_OP_PROV_DATA = 9u,
+    LAUNCHCORE_LCRP_OP_PROV_COMMIT = 10u,
+    LAUNCHCORE_LCRP_OP_PROV_STATUS = 11u,
 };
+
+/* FINISH offset bit 0 (revision 2): stay in recovery after a successful
+ * install instead of resetting, so the host can provision before RESET. */
+#define LAUNCHCORE_LCRP_FINISH_STAY 1u
+
+/* CAPS feature bits. */
+#define LAUNCHCORE_LCRP_FEATURE_PROVISION (1u << 0)
+#define LAUNCHCORE_LCRP_FEATURE_FINISH_STAY (1u << 1)
+#define LAUNCHCORE_LCRP_FEATURE_DEVICE_UID (1u << 2)
 
 /* Board transport. All hooks take no context: a bootloader has one link. */
 typedef struct {
@@ -119,6 +146,12 @@ typedef struct {
     bool have_pending;
     launchcore_lcrp_frame_t pending;
     uint8_t payload[LAUNCHCORE_LCRP_MAX_PAYLOAD];
+#if LAUNCHCORE_LCRP_PROVISION
+    bool provision_active;
+    uint32_t provision_size;
+    uint32_t provision_offset;
+    uint8_t provision[LAUNCHCORE_PROVISION_PREFIX + LAUNCHCORE_PROVISION_MAX_SIZE + LAUNCHCORE_PROVISION_WRITE_ALIGN];
+#endif
 } launchcore_lcrp_t;
 
 typedef enum {
@@ -146,6 +179,12 @@ void launchcore_lcrp_serve(launchcore_lcrp_t *lcrp);
 /* Encode a response frame (header + 8-byte payload) into out. */
 void launchcore_lcrp_encode_response(uint8_t out[LAUNCHCORE_LCRP_HEADER_SIZE + LAUNCHCORE_LCRP_RESPONSE_PAYLOAD_SIZE],
     uint8_t opcode, uint32_t status, uint32_t expected_offset, uint32_t slot_size);
+
+/* Same, followed by extra_len (at most 52) bytes of opcode-specific payload.
+ * Returns the frame length. */
+size_t launchcore_lcrp_encode_response_ex(uint8_t out[LAUNCHCORE_LCRP_HEADER_SIZE + LAUNCHCORE_LCRP_RESPONSE_MAX_PAYLOAD],
+    uint8_t opcode, uint32_t status, uint32_t expected_offset, uint32_t slot_size,
+    const uint8_t *extra, size_t extra_len);
 
 #if LAUNCHCORE_RECOVERY_LCRP
 /* Board hook: the recovery link used by the functions below. */

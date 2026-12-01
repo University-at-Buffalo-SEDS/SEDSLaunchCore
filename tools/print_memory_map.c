@@ -24,5 +24,6 @@ int main(void)
     print_region("persistent store", layout->persistent_data_base, layout->persistent_data_size);
     print_region("application staging", layout->app_staging_base, layout->app_staging_size);
     print_region("bootloader staging", layout->bootloader_staging_base, layout->bootloader_staging_size);
+    print_region("provisioning record", layout->provision_base, layout->provision_size);
     return 0;
 }

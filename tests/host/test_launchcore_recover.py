@@ -421,3 +421,30 @@ def test_c_core_refuses_slot_b(device):
 
 def test_c_core_listen_window(device):
     cross.run_listen_window(device)
+
+
+def test_c_core_revision2_caps_finish_stay_and_provisioning(device):
+    cross.run_revision2(device)
+
+
+class _RevisionOne:
+    """Answers every request like a revision-1 bootloader answers an unknown opcode."""
+
+    def __init__(self):
+        self.out = b""
+
+    def write(self, data: bytes) -> int:
+        opcode, _, _ = lcrp.decode_frame(data)
+        prefix = struct.pack("<IBBHI", lcrp.MAGIC, 1, opcode | 0x80, 8, 1)
+        payload = struct.pack("<II", 0, 0x400000)
+        self.out += prefix + struct.pack("<I", lcrp.frame_crc(prefix, payload)) + payload
+        return len(data)
+
+    def read(self, size: int = 1) -> bytes:
+        data, self.out = self.out[:size], self.out[size:]
+        return data
+
+
+def test_caps_on_revision_one_bootloader_is_none():
+    assert lcrp.caps(_RevisionOne()) is None
+

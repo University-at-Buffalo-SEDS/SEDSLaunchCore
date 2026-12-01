@@ -66,6 +66,8 @@ set(LAUNCHCORE_CORE_SOURCES
   bootloader/src/image_validate.c
   bootloader/src/metadata.c
   bootloader/src/persist.c
+  bootloader/src/provision.c
+  bootloader/src/provision_install.c
   bootloader/src/recovery.c
   bootloader/src/recovery_install.c
   bootloader/src/signing_auth.c
@@ -394,6 +396,14 @@ if(BUILD_TESTING)
   target_link_libraries(test_signing PRIVATE launchcore_update_lib_signed)
   add_test(NAME signing COMMAND test_signing)
 
+  # Provisioning records on both builds.
+  add_executable(test_provision_nosign tests/unit/test_provision.c)
+  target_link_libraries(test_provision_nosign PRIVATE launchcore_core)
+  add_test(NAME provision_nosign COMMAND test_provision_nosign)
+  add_executable(test_provision_signing tests/unit/test_provision.c)
+  target_link_libraries(test_provision_signing PRIVATE launchcore_core_signed)
+  add_test(NAME provision_signing COMMAND test_provision_signing)
+
   # The no-sign policy: unsigned accepted, signed refused everywhere.
   add_executable(test_signing_nosign tests/unit/test_signing_nosign.c)
   target_link_libraries(test_signing_nosign PRIVATE launchcore_update_lib)
@@ -450,7 +460,7 @@ if(BUILD_TESTING)
       test_single_slot_install test_delta_update test_storage_route test_storage_lazy_erase
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
-      test_ed25519 test_signing test_signing_nosign
+      test_ed25519 test_signing test_signing_nosign test_provision_nosign test_provision_signing
       test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word
       test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)

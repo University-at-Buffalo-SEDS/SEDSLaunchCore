@@ -40,6 +40,8 @@ DEVICE_SOURCES = [
     "bootloader/src/crc32.c",
     "bootloader/src/image_validate.c",
     "bootloader/src/metadata.c",
+    "bootloader/src/provision.c",
+    "bootloader/src/provision_install.c",
     "bootloader/src/sha256.c",
     "bootloader/src/signing_auth.c",
     "bootloader/src/signing_policy.c",
@@ -184,6 +186,52 @@ def run_listen_window(device: Path) -> None:
         assert time.monotonic() - started >= 0.29
 
 
+def unsigned_provision_blob(sequence: int, name: bytes = b"bench-01") -> bytes:
+    """An unsigned provisioning blob (the pipe device is a no-sign build),
+    built like tools/launchcore_signing.py build_provision()."""
+    body = struct.pack("<HH", 1, len(name)) + name + bytes(-len(name) % 4)
+    body += struct.pack("<HH", 2, 32) + bytes(range(32))  # TEST ONLY key bytes
+    total = 64 + len(body) + 64
+    header = struct.pack("<IHHIIIHH16s24s", 0x5650434C, 1, 64, total, sequence, 0, 2, 0, bytes(16), bytes(24))
+    return header + body + bytes(64)
+
+
+def run_revision2(device: Path) -> None:
+    """CAPS, install with FINISH_STAY, provisioning (store, verify, resend,
+    rollback, signed blob refused by the no-sign device), then RESET."""
+    with PipeDevice(device) as port:
+        caps = lcrp.caps(port)
+        assert caps is not None and caps.revision == 2 and caps.signing == "no-sign"
+        assert caps.slot_a_base == MOCK_SLOT_A and caps.provision and caps.finish_stay
+        assert caps.key_ids == () and not caps.has_device_uid
+        assert lcrp.provision_status(port).state == 0
+        lcrp.upload(port, make_image(MOCK_SLOT_A, 2000), slot_base=MOCK_SLOT_A, stay=True)
+        assert port.proc.poll() is None  # stayed in recovery
+        blob = unsigned_provision_blob(3)
+        status = lcrp.provision(port, blob)
+        assert status.sequence == 3 and status.size == len(blob)
+        assert lcrp.provision(port, blob).sequence == 3  # resend: idempotent
+        try:
+            lcrp.provision(port, unsigned_provision_blob(2))
+        except lcrp.StatusError as error:
+            assert error.operation == "PROV_COMMIT" and error.status == 8
+        else:
+            raise AssertionError("older provisioning sequence accepted")
+        signed = bytearray(unsigned_provision_blob(4))
+        struct.pack_into("<H", signed, 22, 1)            # flags: SIGNED
+        signed[-64:] = bytes([0x5A]) * 64
+        try:
+            lcrp.provision(port, bytes(signed))
+        except lcrp.StatusError as error:
+            assert error.status == 7
+        else:
+            raise AssertionError("signed provisioning blob accepted by a no-sign bootloader")
+        assert lcrp.provision_status(port).sequence == 3
+        lcrp.require_ok(lcrp.transact(port, lcrp.OP_RESET), "RESET")
+        code, err = port.finish()
+        assert code == 0 and "pending_slot=0" in err, (code, err)
+
+
 def _deadline(seconds: float) -> float:
     return time.monotonic() + seconds
 
@@ -196,6 +244,7 @@ def main(argv: list[str]) -> int:
     run_upload(device, chunk_size=48)
     run_slot_b_refused(device)
     run_listen_window(device)
+    run_revision2(device)
     print("lcrp crosscheck: ok")
     return 0
 

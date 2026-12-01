@@ -46,8 +46,14 @@ MAGIC_BYTES = struct.pack("<I", MAGIC)
 VERSION = 1
 RESPONSE = 0x80
 OP_INFO, OP_BEGIN, OP_DATA, OP_FINISH, OP_ABORT, OP_RESET = range(1, 7)
+# Revision 2 (frame version unchanged); revision-1 bootloaders answer 1.
+OP_CAPS, OP_PROV_BEGIN, OP_PROV_DATA, OP_PROV_COMMIT, OP_PROV_STATUS = range(7, 12)
 OP_NAMES = {OP_INFO: "INFO", OP_BEGIN: "BEGIN", OP_DATA: "DATA", OP_FINISH: "FINISH",
-            OP_ABORT: "ABORT", OP_RESET: "RESET"}
+            OP_ABORT: "ABORT", OP_RESET: "RESET", OP_CAPS: "CAPS", OP_PROV_BEGIN: "PROV_BEGIN",
+            OP_PROV_DATA: "PROV_DATA", OP_PROV_COMMIT: "PROV_COMMIT", OP_PROV_STATUS: "PROV_STATUS"}
+FINISH_STAY = 1
+FEATURE_PROVISION, FEATURE_FINISH_STAY, FEATURE_DEVICE_UID = 1, 2, 4
+SIGNING_MODES = {0: "no-sign", 1: "ed25519"}
 HEADER = struct.Struct("<IBBHII")
 RESPONSE_PAYLOAD = struct.Struct("<II")
 MAX_CHUNK = 256
@@ -63,12 +69,16 @@ STATUS_NAMES = {
     4: "bad state / offset",
     5: "bad image",
     6: "no space",
+    7: "signature refused (missing, invalid, unknown key, or signed object on a no-sign bootloader)",
+    8: "provisioning sequence not newer than the board's (rollback)",
+    9: "provisioning blob is bound to another device",
 }
 
 # Per-operation response timeouts (seconds). BEGIN erases slot A (slow on
 # external NOR) and FINISH validates CRC32 + SHA-256 over the whole image.
 TIMEOUTS = {OP_INFO: 1.0, OP_BEGIN: 120.0, OP_DATA: 15.0, OP_FINISH: 60.0,
-            OP_ABORT: 30.0, OP_RESET: 2.0}
+            OP_ABORT: 30.0, OP_RESET: 2.0, OP_CAPS: 2.0, OP_PROV_BEGIN: 2.0, OP_PROV_DATA: 5.0,
+            OP_PROV_COMMIT: 30.0, OP_PROV_STATUS: 5.0}
 
 # launchcore_image_header_t (bootloader/include/launchcore/image.h)
 IMAGE_MAGIC = 0x4C43494D
@@ -213,6 +223,7 @@ class Response:
     status: int
     expected_offset: int
     slot_size: int
+    extra: bytes = b""
 
 
 def transact(port: Transport, opcode: int, offset: int = 0, payload: bytes = b"",
@@ -235,10 +246,10 @@ def transact(port: Transport, opcode: int, offset: int = 0, payload: bytes = b""
             continue  # corrupted / partial frame or line noise: keep scanning
         if response_opcode != (opcode | RESPONSE):
             continue
-        if len(body) != RESPONSE_PAYLOAD.size:
+        if len(body) < RESPONSE_PAYLOAD.size:
             raise RecoveryError(f"{OP_NAMES.get(opcode)} response payload is {len(body)} bytes")
-        expected_offset, slot_size = RESPONSE_PAYLOAD.unpack(body)
-        return Response(status, expected_offset, slot_size)
+        expected_offset, slot_size = RESPONSE_PAYLOAD.unpack_from(body)
+        return Response(status, expected_offset, slot_size, bytes(body[RESPONSE_PAYLOAD.size:]))
 
 
 def require_ok(response: Response, operation: str) -> Response:
@@ -291,8 +302,12 @@ def wait_for_bootloader(port: Transport, seconds: float, interval: float = 0.02,
 
 def upload(port: Transport, image: bytes, chunk_size: int = DEFAULT_CHUNK,
            progress: Optional[Callable[[int, int], None]] = None,
-           info: Optional[Response] = None, slot_base: Optional[int] = None) -> None:
-    """Stream a slot-A image: INFO, BEGIN, DATA..., FINISH. Aborts on failure."""
+           info: Optional[Response] = None, slot_base: Optional[int] = None, stay: bool = False) -> None:
+    """Stream a slot-A image: INFO, BEGIN, DATA..., FINISH. Aborts on failure.
+
+    stay=True asks a revision-2 bootloader to stay in recovery after FINISH
+    (for provisioning); check caps().finish_stay first, older bootloaders
+    reset anyway."""
     if chunk_size <= 0 or chunk_size > MAX_CHUNK or chunk_size % CHUNK_ALIGNMENT:
         raise ValueError(f"chunk size must be a multiple of {CHUNK_ALIGNMENT} up to {MAX_CHUNK}")
     check_image(image, slot_base)
@@ -311,13 +326,115 @@ def upload(port: Transport, image: bytes, chunk_size: int = DEFAULT_CHUNK,
                     f"expected {offset + len(chunk)}")
             if progress is not None:
                 progress(response.expected_offset, len(image))
-        require_ok(transact(port, OP_FINISH), "FINISH")
+        require_ok(transact(port, OP_FINISH, FINISH_STAY if stay else 0), "FINISH")
     except BaseException:
         try:
             transact(port, OP_ABORT, timeout=2.0)
         except Exception:
             pass
         raise
+
+
+@dataclass(frozen=True)
+class Caps:
+    """CAPS answer of a revision-2 bootloader."""
+    revision: int
+    features: int
+    bootloader_version: int
+    slot_a_base: int
+    write_align: int
+    signing_mode: int
+    key_ids: tuple
+    provision_max: int
+    device_uid: bytes
+
+    @property
+    def provision(self) -> bool:
+        return bool(self.features & FEATURE_PROVISION)
+
+    @property
+    def finish_stay(self) -> bool:
+        return bool(self.features & FEATURE_FINISH_STAY)
+
+    @property
+    def has_device_uid(self) -> bool:
+        return bool(self.features & FEATURE_DEVICE_UID)
+
+    @property
+    def signing(self) -> str:
+        return SIGNING_MODES.get(self.signing_mode, f"unknown ({self.signing_mode})")
+
+    def describe(self) -> str:
+        keys = ", ".join(f"0x{k:08x}" for k in self.key_ids) or "none"
+        uid = self.device_uid.hex() if self.has_device_uid else "not available"
+        return (f"LCRP revision {self.revision}, bootloader version {self.bootloader_version}, "
+                f"signing {self.signing} (keys {keys}), slot A 0x{self.slot_a_base:08X}, "
+                f"write align {self.write_align}, provisioning "
+                f"{'up to ' + str(self.provision_max) + ' bytes' if self.provision else 'not supported'}, "
+                f"device UID {uid}")
+
+
+CAPS_PAYLOAD = struct.Struct("<IIIII4I16s")
+
+
+def caps(port: Transport) -> Optional[Caps]:
+    """CAPS, or None from a revision-1 bootloader (unknown command)."""
+    response = transact(port, OP_CAPS)
+    if response.status == 1:
+        return None
+    require_ok(response, "CAPS")
+    if len(response.extra) < CAPS_PAYLOAD.size:
+        raise RecoveryError(f"CAPS payload is {len(response.extra)} bytes")
+    head, version, base, align, mode_word, k0, k1, k2, k3, uid = CAPS_PAYLOAD.unpack_from(response.extra)
+    key_count = (mode_word >> 8) & 0xFF
+    return Caps(head & 0xFFFF, head >> 16, version, base, align, mode_word & 0xFF,
+                tuple([k0, k1, k2, k3][:min(key_count, 4)]), mode_word >> 16, uid)
+
+
+@dataclass(frozen=True)
+class ProvisionStatus:
+    state: int  # 0 none, 1 valid, 2 corrupt, 3 unsupported
+    sequence: int
+    size: int
+    key_id: int
+    sha256: bytes
+
+    def describe(self) -> str:
+        if self.state != 1:
+            return {0: "not provisioned", 2: "record CORRUPT", 3: "no provisioning region"}.get(
+                self.state, f"state {self.state}")
+        return (f"provisioned: sequence {self.sequence}, {self.size} bytes, key id 0x{self.key_id:08x}, "
+                f"sha256 {self.sha256.hex()[:16]}...")
+
+
+PROVISION_STATUS_PAYLOAD = struct.Struct("<IIII32s")
+
+
+def _provision_status(response: Response) -> ProvisionStatus:
+    if len(response.extra) < PROVISION_STATUS_PAYLOAD.size:
+        raise RecoveryError(f"provisioning status payload is {len(response.extra)} bytes")
+    return ProvisionStatus(*PROVISION_STATUS_PAYLOAD.unpack_from(response.extra))
+
+
+def provision_status(port: Transport) -> ProvisionStatus:
+    return _provision_status(require_ok(transact(port, OP_PROV_STATUS), "PROV_STATUS"))
+
+
+def provision(port: Transport, blob: bytes, chunk_size: int = DEFAULT_CHUNK) -> ProvisionStatus:
+    """Send a provisioning blob (PROV_BEGIN, PROV_DATA..., PROV_COMMIT) and
+    check that the board now holds exactly it (SHA-256 match)."""
+    if not 0 < chunk_size <= MAX_CHUNK:
+        raise ValueError("bad chunk size")
+    require_ok(transact(port, OP_PROV_BEGIN, len(blob)), "PROV_BEGIN")
+    for offset in range(0, len(blob), chunk_size):
+        chunk = blob[offset:offset + chunk_size]
+        response = require_ok(transact(port, OP_PROV_DATA, offset, chunk), "PROV_DATA")
+        if response.expected_offset != offset + len(chunk):
+            raise RecoveryError(f"board acknowledged provisioning offset {response.expected_offset}")
+    status = _provision_status(require_ok(transact(port, OP_PROV_COMMIT), "PROV_COMMIT"))
+    if status.state != 1 or status.sha256 != hashlib.sha256(blob).digest():
+        raise RecoveryError("the board's provisioning record does not match the blob sent")
+    return status
 
 
 def make_progress_printer() -> Callable[[int, int], None]:
@@ -379,6 +496,12 @@ def make_parser() -> argparse.ArgumentParser:
                         help="command run after the port is open and polling has started "
                              "(e.g. an STM32_Programmer_CLI reset); with --wait-for-bootloader")
     parser.add_argument("--info", action="store_true", help="only query INFO and print it")
+    parser.add_argument("--caps", action="store_true",
+                        help="print the bootloader's capabilities (LCRP revision 2)")
+    parser.add_argument("--provision", type=Path, metavar="BLOB",
+                        help="send this provisioning blob (launchcore_sign.py provision) after any install")
+    parser.add_argument("--provision-status", action="store_true",
+                        help="print the board's provisioning sequence and digest")
     parser.add_argument("--abort", action="store_true", help="send ABORT and exit")
     parser.add_argument("--reset", action="store_true",
                         help="send RESET after the operation (no-op after a successful install, "
@@ -388,9 +511,18 @@ def make_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = make_parser().parse_args(argv)
-    if not (args.info or args.abort or args.reset) and args.image is None:
-        print("error: an image is required unless --info/--abort/--reset is given", file=sys.stderr)
+    if not (args.info or args.abort or args.reset or args.caps or args.provision or args.provision_status) \
+            and args.image is None:
+        print("error: an image is required unless --info/--caps/--provision/--provision-status/--abort/"
+              "--reset is given", file=sys.stderr)
         return 2
+    blob = b""
+    if args.provision is not None:
+        try:
+            blob = args.provision.read_bytes()
+        except OSError as error:
+            print(f"refusing provisioning blob: {error}", file=sys.stderr)
+            return 2
     image = b""
     if args.image is not None:
         try:
@@ -429,11 +561,27 @@ def main(argv: Optional[list[str]] = None) -> int:
                 info = info or require_ok(transact(port, OP_INFO), "INFO")
                 print(f"bootloader recovery ready: expected_offset={info.expected_offset} "
                       f"slot_a_size=0x{info.slot_size:X}")
+            board_caps = None
+            if args.caps or blob:
+                board_caps = caps(port)
+                if args.caps:
+                    print(board_caps.describe() if board_caps else "LCRP revision 1 bootloader (no CAPS)")
+                if blob and (board_caps is None or not board_caps.provision):
+                    raise RecoveryError("this bootloader does not support provisioning")
+            stay = bool(blob) and board_caps is not None and board_caps.finish_stay
             if image:
                 print(f"uploading {len(image)} bytes...")
-                upload(port, image, args.chunk_size, make_progress_printer(), info, args.slot_base)
-                print("image validated (CRC32 + SHA-256); board is rebooting into slot A")
-            if args.reset and not image:
+                upload(port, image, args.chunk_size, make_progress_printer(), info, args.slot_base, stay=stay)
+                print("image validated (CRC32, SHA-256, signature policy)" +
+                      ("" if stay else "; board is rebooting into slot A"))
+            if blob:
+                status = provision(port, blob)
+                print(f"provisioning stored and verified: {status.describe()}")
+            if args.provision_status:
+                print(provision_status(port).describe())
+            # A plain install resets itself after FINISH; after FINISH_STAY or
+            # a provisioning-only session the host resets the board.
+            if (image and stay) or (not image and (args.reset or blob)):
                 require_ok(transact(port, OP_RESET), "RESET")
                 print("board reset")
     except TransportUnavailable as error:

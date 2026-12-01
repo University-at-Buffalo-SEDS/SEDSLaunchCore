@@ -28,6 +28,8 @@ static const launchcore_storage_layout_t mock_layout = {
     .persistent_data_erase_size = 0x00001000u,
     .persistent_data_write_size = 16u,
     .supports_xip = true,
+    .provision_base = 0x00F20000u,
+    .provision_size = 0x00001000u,
 };
 
 static bool range_ok(uint32_t addr, uint32_t len)
