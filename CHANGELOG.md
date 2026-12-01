@@ -2,83 +2,127 @@
 
 ## Unreleased
 
-Safety fixes (all boards; see [docs/migration.md](docs/migration.md)):
+## 2.0.0
 
-- Refuse images whose header `slot_base_addr` names another slot, in
-  `launchcore_update_finish()` and on every boot (`launchcore_boot_check_slot()`,
-  new update reason `LAUNCHCORE_UPDATE_REASON_SLOT_MISMATCH`).
+Major release for the H7-Prototype bring-up and the boards moving with it:
+A/B safety fixes for every board, SHA-256 that fails closed, board-overridable
+configuration, and opt-in STM32H7 HyperBus drivers, routing storage, LCRP
+recovery, HMAC bootloader signatures, a boot-info block and support for
+execute-in-place applications that update their own flash. The image header
+format, metadata format and persistent-store layouts for 4-, 8- and 16-byte
+write units are unchanged.
+
+### Breaking changes / migration
+
+Bootloader and application must move to 2.0.0 together. Step-by-step board
+notes, including which board files can be deleted, are in
+[docs/migration.md](docs/migration.md) (H7-Prototype:
+[docs/stm32h7_hyperbus.md](docs/stm32h7_hyperbus.md)).
+
+- `launchcore_sha256_final()` and `launchcore_sha256()` return `bool`. Board
+  SHA-256 backends with the old `void` signature (`sha256_hardware.c`) no
+  longer compile; replace them with `sha256_stm32_hal.c` or return `false` on
+  any error.
+- `storage.c` is now only the storage driver dispatch and no longer falls back
+  to a RAM mock; the host mock moved to `storage_mock.c`. Boards drop their
+  `storage_dispatch.c` and compile `storage.c` (never both).
+- `mkimage.py --check-vectors` defaults to `error`: a misaligned vector table
+  fails packaging instead of warning (`warn`/`off` opt out).
+- The default Cortex-M33 image header and vector alignment are `0x400` (was
+  `0x200`) in `launchcore_get_default_image_header_size()`, the linker
+  generators and `mkimage.py --cpu cortex-m33`. M33 boards relying on the old
+  default must pass `HEADER_SIZE 0x200` explicitly.
+- Images whose header `slot_base_addr` is not the base of the slot holding
+  them are refused by `launchcore_update_finish()` and at boot; package A/B
+  images per slot (`mkimage.py --slot-base`).
+- `launchcore_update_begin()` returns `LAUNCHCORE_ERR_BAD_STATE` while an
+  unconfirmed image is on trial and the other slot holds the confirmed
+  fallback; confirm the running image before starting an OTA.
+
+### Safety fixes (all boards)
+
+- Refuse images linked for another slot, in `launchcore_update_finish()` and
+  on every boot (`launchcore_boot_check_slot()`, new update reason
+  `LAUNCHCORE_UPDATE_REASON_SLOT_MISMATCH` = 12).
 - Choose the update target from the running image
   (`launchcore_metadata_running_slot()`, `launchcore_metadata_update_target()`):
-  `update_begin()` no longer targets the running slot after a recovery install,
-  and refuses to overwrite the confirmed fallback while an image is on trial.
+  `update_begin()` and bundle installs never target the running slot (for
+  example after a recovery install), and never overwrite the confirmed
+  fallback while an image is on trial.
 - `launchcore_confirm_boot()` confirms the running image instead of a stale
-  `active_slot`, and leaves a finished but not yet booted update in place.
-- Persistent store: give the bank commit word its own write unit on 32-byte
-  flash words (STM32H7), where every bank commit used to fail. Layouts for
-  write sizes up to 16 bytes are unchanged.
-- Finish every SHA-256 context on validation error paths, so a hardware
-  backend's lock is always released.
-- SHA-256 failures fail closed: `launchcore_sha256_final()` and
-  `launchcore_sha256()` now return `bool`, every validation path treats `false`
-  as a failure regardless of the digest bytes, and images, bundles, bootloader
-  manifests and delta headers declaring an all-zero hash are refused. Board
-  copies of `sha256_hardware.c` with the old `void` signature no longer compile
-  against this header; replace them with `sha256_stm32_hal.c`.
+  `active_slot` (a second update was never confirmed), leaves a finished but
+  not yet booted update in place, and skips the metadata write when the
+  running image is already confirmed.
+- SHA-256 failures fail closed: every validation path (boot, update finish,
+  recovery and staged installs, bundles, bootloader manifests, delta hashing,
+  HMAC) treats a `false` return as a failure regardless of the digest bytes,
+  and images, bundles, bootloader manifests and delta headers declaring an
+  all-zero hash are refused. Every SHA-256 context is finished on error paths,
+  so a hardware backend's lock is always released.
+- Persistent store: on 32-byte flash words (STM32H7) the bank commit word has
+  its own write unit and records start at offset 64; before, every bank commit
+  failed. Layouts for write units up to 16 bytes are byte-identical.
 
-- `mkimage.py` refuses a misaligned vector table by default
-  (`--check-vectors` now defaults to `error`; `warn`/`off` opt out). The entry
-  count comes from `--vector-count`, the new `--elf` option (size of the
-  `.isr_vector` section or `g_pfnVectors` symbol, which must also be linked at
-  `--vector-table`), or an estimate from the payload.
-
-Porting and integration:
-
-- The default image header for Cortex-M33 is `0x400` (was `0x200`), matching
-  the 142-149 entry STM32H5/U5 vector tables; Cortex-M4 (STM32G4) keeps `0x200`
-  and Cortex-M7 keeps `0x400`.
-- `launchcore_generate_linker_scripts()` and
-  `launchcore_generate_slot_linker_scripts()` take `VECTOR_COUNT` to derive the
-  vector alignment (and the slot generator's default header size) from the
-  part's table; new helper `launchcore_get_vector_table_alignment()`.
+### Porting and integration
 
 - Every `launchcore/config.h` option has an `#ifndef` default, and
-  `LAUNCHCORE_CONFIG_FILE` names an optional board header included first.
-- `storage.c` is only the driver dispatch; the host RAM mock moves to
-  `storage_mock.c`, so boards can drop their `storage_dispatch.c`.
+  `LAUNCHCORE_CONFIG_FILE` names an optional board header included first, so
+  boards no longer shadow `config.h`.
+- Per-slot application linker scripts with named RAM regions
+  (`launchcore_generate_slot_linker_scripts()`). Both generators take
+  `VECTOR_COUNT` to derive the vector alignment (and the slot generator's
+  default header size); new helper `launchcore_get_vector_table_alignment()`.
+- Cortex-M7 defaults to a `0x400` image header; Cortex-M4 (STM32G4) keeps
+  `0x200`. STM32H5 (149 entries) and STM32U5 (142 entries) tables need
+  `0x400`.
+- `mkimage.py --elf` takes the vector count from the linked ELF's
+  `.isr_vector` section or vector-table symbol and refuses an ELF linked for a
+  different `--vector-table` (a slot A link packaged for slot B).
+  `--vector-count` now follows `--check-vectors` too.
+- A BSP board directory may provide `board_sources.cmake` to add sources,
+  include directories and definitions.
 
-New opt-in components (nothing changes for boards that do not enable them):
+### New opt-in components
+
+Nothing changes for boards that do not enable them.
 
 - Routing storage driver (`storage_route.c`) composing backends by address,
-  with per-route flash geometry checks, no re-programming of a program unit, and
-  lazy erase-on-first-write for large slots.
-- LCRP recovery protocol core (`recovery_lcrp.c`) with board read/write/clock
-  hooks and the listen-after-reset window, plus `tools/launchcore_recover.py`.
+  with per-route flash geometry checks, no re-programming of a program unit,
+  and lazy erase-on-first-write for large slots.
+- LCRP recovery protocol core (`recovery_lcrp.c`, `LAUNCHCORE_RECOVERY_LCRP=1`)
+  with board read/write/clock hooks and the listen-after-reset window, plus the
+  host tool `tools/launchcore_recover.py`.
 - STM32 HAL hardware SHA-256 backend (`sha256_stm32_hal.c`) for U5, H5 and H7
   with lock hooks; `LAUNCHCORE_SHA256_BACKEND=stm32_hal`.
 - HMAC-SHA256 bootloader signature verification
-  (`LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1`) and `tools/sign_bootloader.py`.
+  (`LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1`, keys via
+  `launchcore_add_bootloader_signing_key()`) and `tools/sign_bootloader.py`.
 - STM32H7 drivers (`bootloader/drivers/`): HyperBus HyperFlash storage backend
   and HyperRAM init with configurable device parameters, internal-flash
   backend, single-bank sector-0 bootloader self-update from RAM, DWT tick,
-  Cortex-M7 cache/MPU shutdown before the jump, and PWR/clock setup. The
-  `stm32h7_external_basic` template now uses them with the H7 prototype's memory
-  map and a 0x400 image header.
+  Cortex-M7 cache/MPU shutdown before the jump, and PWR/clock setup.
+- The `stm32h7_external_basic` BSP template is a working HyperBus port with the
+  H7-Prototype memory map (slots executing in place from HyperFlash, vector
+  table at +0x400), storage composed through `storage_route.c`, and boot info
+  published before the jump.
 - Versioned bootloader-to-application boot-info block (`boot_info.c`,
   `boot_info_read.c`).
-- Per-slot application linker scripts with named memory regions
-  (`launchcore_generate_slot_linker_scripts()`); 0x400 header default for
-  Cortex-M7 and vector-alignment checks in `mkimage.py`.
-- XIP application support: a flash writer that programs and erases the flash
-  the application executes from in short ITCM slices, `system_xip.c`, and
-  `tools/check_section_isolation.py`.
-- `check_section_isolation.py` treats `ldr{.w} pc, [sp], #4` (the
-  single-register `pop {pc}` encoding GCC emits for LR-only frames) as a
-  return instead of an unverifiable indirect branch, and now reports
-  `ldm`/`ldmdb` loads of PC that are not `pop` (non-SP base, no writeback,
-  decrement-before).
-- Docs and the CMake header-size comment: STM32H5 (149 entries) and STM32U5
-  (142 entries) vector tables need a `0x400` header, not the `0x200`
-  Cortex-M33 default; STM32G4 fits `0x200`.
+- Execute-in-place applications: a flash writer (`xip_flash_writer.c`) that
+  programs and erases the flash the application runs from in short ITCM
+  slices, bound to LaunchCore's HyperBus driver by default; an optional
+  `SystemInit` (`system_xip.c`); and `tools/check_section_isolation.py`
+  (`launchcore_check_section_isolation()`), a disassembly check that
+  RAM-resident code never reaches the flash. It treats `ldr{.w} pc, [sp], #4`
+  (GCC's single-register `pop {pc}`) as a return and reports `ldm`/`ldmdb`
+  loads of PC that are not a `pop`.
+
+### Documentation
+
+- New: `docs/migration.md`, `docs/stm32h7_hyperbus.md`,
+  `docs/xip_applications.md`, `docs/boot_info.md` and `docs/storage.md`.
+  The recovery-protocol, security-model, image-format, porting, memory-map
+  and update-flow docs cover the new components, vector-table alignment and
+  header sizes.
 
 ## 1.1.0
 

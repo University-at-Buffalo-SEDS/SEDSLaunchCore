@@ -1,8 +1,10 @@
-# Migrating boards to the next LaunchCore release
+# Migrating boards from LaunchCore 1.1.0 to 2.0.0
 
 Everything new is opt-in. A board that only bumps its LaunchCore pin keeps its
-current behaviour, except for the safety fixes under "Behaviour changes",
-which apply to every board. Bootloader and application must be updated
+current behaviour, except for the changes under "Behaviour changes", which
+apply to every board, and the board files that must go (a `void`
+`sha256_hardware.c` no longer compiles; `storage_dispatch.c` and
+`storage.c` must not both be compiled), listed under "What boards can delete". Bootloader and application must be updated
 together, as always, because both read and write the shared metadata.
 
 ## Behaviour changes for every board
