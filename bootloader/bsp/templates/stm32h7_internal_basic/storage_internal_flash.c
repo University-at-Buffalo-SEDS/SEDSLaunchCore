@@ -14,6 +14,9 @@ static const launchcore_storage_layout_t layout = {
     .persistent_data_size = 0x00040000u,
     .persistent_data_erase_size = 0x00020000u,
     .supports_xip = true,
+    /* Last sector: provisioning record (device secrets; internal flash). */
+    .provision_base = 0x081E0000u,
+    .provision_size = 0x00020000u,
 };
 
 static launchcore_storage_status_t ok(void) { return LAUNCHCORE_STORAGE_OK; }

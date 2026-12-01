@@ -61,6 +61,11 @@ uint32_t launchcore_public_key_id(const uint8_t key[LAUNCHCORE_ED25519_PUBLIC_KE
 bool launchcore_ed25519_verify(uint32_t key_id, const uint8_t signature[LAUNCHCORE_ED25519_SIGNATURE_SIZE],
     const uint8_t *message, size_t message_len);
 
+/* Backend: one RFC 8032 verification against one key (ed25519_monocypher.c
+ * or ed25519_compact.c). */
+bool launchcore_ed25519_check_one(const uint8_t signature[LAUNCHCORE_ED25519_SIGNATURE_SIZE],
+    const uint8_t public_key[LAUNCHCORE_ED25519_PUBLIC_KEY_SIZE], const uint8_t *message, size_t message_len);
+
 /* LAUNCHCORE_SIGNING_MODE_* of this build. */
 uint8_t launchcore_signing_mode(void);
 
@@ -77,7 +82,7 @@ void launchcore_signing_image_message(const launchcore_image_header_t *header,
 
 /* Flags-only policy check, no cryptography (usable in the application):
  * signing builds need LAUNCHCORE_IMAGE_FLAG_SIGNED and a non-zero key id,
- * no-sign builds need LAUNCHCORE_IMAGE_FLAG_SIGNED clear. */
+ * no-sign builds accept every image (signed or not, nothing verified). */
 launchcore_image_status_t launchcore_image_check_signing_policy(const launchcore_image_header_t *header);
 
 /* Flags-only policy for a bootloader bundle's signature length: 64 on
@@ -91,6 +96,6 @@ launchcore_image_status_t launchcore_image_authenticate(const launchcore_image_h
 
 /* Bootloader-update signature: signing builds need a 64-byte Ed25519
  * signature by any built-in key over the bootloader message; no-sign builds
- * need signature_len == 0. */
+ * accept 0 or 64 (nothing verified). */
 bool launchcore_bootloader_authenticate(const uint8_t sha256[32], uint32_t version, uint32_t size,
     const uint8_t *signature, uint32_t signature_len);

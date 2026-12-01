@@ -1,12 +1,11 @@
 /*
  * Ed25519 verification against the bootloader's built-in public keys
- * (LAUNCHCORE_SIGNING=1). Uses Monocypher's RFC 8032 crypto_ed25519_check()
- * (third_party/monocypher, BSD-2-Clause/CC0), which rejects non-canonical
- * signatures. Verification handles public data only; no secret is stored on
- * the device.
+ * (LAUNCHCORE_SIGNING=1): key table, key ids, key selection. The arithmetic
+ * is a backend, launchcore_ed25519_check_one(): ed25519_monocypher.c (default,
+ * fast) or ed25519_compact.c (small). Verification handles public data only;
+ * no secret is stored on the device.
  */
 #include "launchcore/signing.h"
-#include "monocypher-ed25519.h"
 #include <string.h>
 
 #if !LAUNCHCORE_SIGNING
@@ -63,7 +62,7 @@ bool launchcore_ed25519_verify(uint32_t key_id, const uint8_t signature[LAUNCHCO
             uint32_t id = launchcore_public_key_id(key);
             if (id == 0u || id != key_id) continue;
         }
-        if (crypto_ed25519_check(signature, key, message, message_len) == 0) return true;
+        if (launchcore_ed25519_check_one(signature, key, message, message_len)) return true;
     }
     return false;
 }

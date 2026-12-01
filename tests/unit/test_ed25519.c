@@ -3,6 +3,12 @@
 #include "launchcore/signing.h"
 #include "monocypher-ed25519.h"
 #include <assert.h>
+#include <stdbool.h>
+#ifdef LAUNCHCORE_TEST_COMPACT_BACKEND
+#define LAUNCHCORE_TEST_BACKEND_NAME "compact"
+#else
+#define LAUNCHCORE_TEST_BACKEND_NAME "monocypher"
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -101,6 +107,32 @@ int main(void)
     crypto_ed25519_key_pair(sk, pk, seed);
     crypto_ed25519_sign(sig, sk, NULL, 0u);
     assert(memcmp(sig, sig1, 64) == 0);
-    puts("ed25519: ok");
+    /* The backend agrees with Monocypher's verifier on generated signatures
+     * (lengths across SHA-512 block boundaries) and on corrupted ones. */
+    static uint8_t msg[300];
+    for (unsigned int round = 0; round < 64u; ++round) {
+        uint8_t kp_seed[32], k_sk[64], k_pk[32], k_sig[64];
+        for (size_t i = 0; i < 32u; ++i) kp_seed[i] = (uint8_t)(round * 37u + i * 11u + 1u);
+        crypto_ed25519_key_pair(k_sk, k_pk, kp_seed);
+        size_t len = (round * 7u) % sizeof(msg);
+        for (size_t i = 0; i < len; ++i) msg[i] = (uint8_t)(i * round + 3u);
+        crypto_ed25519_sign(k_sig, k_sk, msg, len);
+        assert(launchcore_ed25519_check_one(k_sig, k_pk, msg, len));
+        uint8_t bad[64];
+        memcpy(bad, k_sig, 64);
+        bad[round % 64u] ^= (uint8_t)(1u << (round % 8u));
+        bool expected = crypto_ed25519_check(bad, k_pk, msg, len) == 0;
+        assert(launchcore_ed25519_check_one(bad, k_pk, msg, len) == expected);
+        if (len > 0u) {
+            msg[len / 2u] ^= 0x10u;
+            assert(!launchcore_ed25519_check_one(k_sig, k_pk, msg, len));
+        }
+        uint8_t other_pk[32];
+        memcpy(other_pk, k_pk, 32);
+        other_pk[5] ^= 0x01u;
+        assert(launchcore_ed25519_check_one(k_sig, other_pk, msg, len) ==
+            (crypto_ed25519_check(k_sig, other_pk, msg, len) == 0));
+    }
+    printf("ed25519 (%s backend): ok\n", LAUNCHCORE_TEST_BACKEND_NAME);
     return 0;
 }

@@ -11,18 +11,24 @@
 #   LAUNCHCORE_SIGNING_AUTH_SOURCE      signing_auth.c: the signature checks of
 #                                       images, bundles and provisioning
 #                                       records. Bootloader only.
-#   LAUNCHCORE_ED25519_SOURCES          Ed25519 verification (ed25519_verify.c
-#                                       and the vendored Monocypher) for
-#                                       LAUNCHCORE_SIGNING=1 bootloaders
-#   LAUNCHCORE_MONOCYPHER_INCLUDE_DIR   include directory for those sources
+#   LAUNCHCORE_ED25519_SOURCES          Ed25519 verification for
+#                                       LAUNCHCORE_SIGNING=1 bootloaders with the
+#                                       default (Monocypher) backend; same as
+#                                       LAUNCHCORE_ED25519_MONOCYPHER_SOURCES
+#   LAUNCHCORE_ED25519_COMPACT_SOURCES  the compact (TweetNaCl) backend: about
+#                                       4 KiB instead of 11 KiB, much slower
+#   LAUNCHCORE_MONOCYPHER_INCLUDE_DIR   include directories for the backends
+#   LAUNCHCORE_TWEETNACL_INCLUDE_DIR
 #   LAUNCHCORE_TEST_PUBLIC_KEY_FILE     RFC 8032 test-vector public key (its
 #                                       private key is published): host builds
 #                                       and BSP template checks only
 #
-#   launchcore_enable_signing(TARGET <bootloader> KEYS <file.pub>... [ALLOW_TEST_KEY])
-#       Makes <bootloader> a signing bootloader: adds LAUNCHCORE_ED25519_SOURCES,
-#       the Monocypher include directory, LAUNCHCORE_SIGNING=1 and the key table
-#       from launchcore_add_signing_public_keys().
+#   launchcore_enable_signing(TARGET <bootloader> KEYS <file.pub>... [BACKEND monocypher|compact]
+#                             [ALLOW_TEST_KEY])
+#       Makes <bootloader> a signing bootloader: adds the Ed25519 sources of the
+#       backend (default monocypher; compact for small bootloader regions),
+#       their include directory, LAUNCHCORE_SIGNING=1 and the key table from
+#       launchcore_add_signing_public_keys().
 #
 #   launchcore_add_signing_public_keys(TARGET <target> KEYS <file.pub>... [ALLOW_TEST_KEY])
 #       Generates, in the build tree, a C file defining
@@ -30,6 +36,15 @@
 #       `tools/launchcore_keys.py public` (newest key first) and adds it to
 #       <target>. Public keys are not secret: commit the .pub files. The RFC 8032
 #       test key is refused unless ALLOW_TEST_KEY is given.
+#
+#   launchcore_select_sha256_backend(OUT <var> FAMILY <STM32H7|...>
+#                                    INCLUDE_DIRS <dirs> DEFINITIONS <defs> SOURCES <hal sources>)
+#       "auto" SHA-256 choice: stm32_hal (the HASH peripheral) when HAL include
+#       directories and HAL sources are given and the device header of the
+#       part named by DEFINITIONS (e.g. STM32H735xx) defines the HASH
+#       peripheral; software otherwise. Parts with HASH include STM32H730/H733/
+#       H735 (not H723/H725), every STM32H5 except H503, STM32U5 and U3; STM32G4
+#       has none.
 #
 #   launchcore_report_no_sign(<what>)
 #       Prints the no-sign banner; call it when a board builds with
@@ -42,10 +57,29 @@ set(LAUNCHCORE_SHA256_STM32_HAL_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/sr
 set(LAUNCHCORE_SIGNING_POLICY_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/signing_policy.c")
 set(LAUNCHCORE_SIGNING_AUTH_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/signing_auth.c")
 set(LAUNCHCORE_MONOCYPHER_INCLUDE_DIR "${_LAUNCHCORE_CRYPTO_ROOT}/third_party/monocypher")
-set(LAUNCHCORE_ED25519_SOURCES
+set(LAUNCHCORE_TWEETNACL_INCLUDE_DIR "${_LAUNCHCORE_CRYPTO_ROOT}/third_party/tweetnacl")
+set(LAUNCHCORE_ED25519_MONOCYPHER_SOURCES
     "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/ed25519_verify.c"
+    "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/ed25519_monocypher.c"
     "${_LAUNCHCORE_CRYPTO_ROOT}/third_party/monocypher/monocypher.c"
     "${_LAUNCHCORE_CRYPTO_ROOT}/third_party/monocypher/monocypher-ed25519.c")
+set(LAUNCHCORE_ED25519_COMPACT_SOURCES
+    "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/ed25519_verify.c"
+    "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/ed25519_compact.c")
+set(LAUNCHCORE_ED25519_SOURCES ${LAUNCHCORE_ED25519_MONOCYPHER_SOURCES})
+
+# Adds the sources and include directory of an Ed25519 backend to a target.
+function(launchcore_add_ed25519_backend target backend)
+  if(backend STREQUAL "monocypher")
+    target_sources(${target} PRIVATE ${LAUNCHCORE_ED25519_MONOCYPHER_SOURCES})
+    target_include_directories(${target} PRIVATE "${LAUNCHCORE_MONOCYPHER_INCLUDE_DIR}")
+  elseif(backend STREQUAL "compact")
+    target_sources(${target} PRIVATE ${LAUNCHCORE_ED25519_COMPACT_SOURCES})
+    target_include_directories(${target} PRIVATE "${LAUNCHCORE_TWEETNACL_INCLUDE_DIR}")
+  else()
+    message(FATAL_ERROR "Ed25519 backend must be monocypher or compact (got '${backend}')")
+  endif()
+endfunction()
 set(LAUNCHCORE_TEST_PUBLIC_KEY_FILE "${_LAUNCHCORE_CRYPTO_ROOT}/tests/fixtures/keys/rfc8032_test1.pub")
 # RFC 8032 section 7.1 TEST 1. Its private key is public knowledge.
 set(_LAUNCHCORE_TEST_PUBLIC_KEY_HEX "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
@@ -139,7 +173,10 @@ const launchcore_public_key_t *launchcore_signing_public_keys(size_t *count)
 endfunction()
 
 function(launchcore_enable_signing)
-  cmake_parse_arguments(ARG "ALLOW_TEST_KEY" "TARGET" "KEYS" ${ARGN})
+  cmake_parse_arguments(ARG "ALLOW_TEST_KEY" "TARGET;BACKEND" "KEYS" ${ARGN})
+  if(NOT ARG_BACKEND)
+    set(ARG_BACKEND monocypher)
+  endif()
   if(NOT ARG_TARGET OR NOT ARG_KEYS)
     message(FATAL_ERROR "launchcore_enable_signing requires TARGET and KEYS "
                         "(or build a no-sign bench bootloader with LAUNCHCORE_SIGNING=0)")
@@ -148,10 +185,39 @@ function(launchcore_enable_signing)
   if(ARG_ALLOW_TEST_KEY)
     set(allow ALLOW_TEST_KEY)
   endif()
-  target_sources(${ARG_TARGET} PRIVATE ${LAUNCHCORE_ED25519_SOURCES})
-  target_include_directories(${ARG_TARGET} PRIVATE "${LAUNCHCORE_MONOCYPHER_INCLUDE_DIR}")
+  launchcore_add_ed25519_backend(${ARG_TARGET} ${ARG_BACKEND})
   target_compile_definitions(${ARG_TARGET} PRIVATE LAUNCHCORE_SIGNING=1)
   launchcore_add_signing_public_keys(TARGET ${ARG_TARGET} KEYS ${ARG_KEYS} ${allow})
+endfunction()
+
+function(launchcore_select_sha256_backend)
+  cmake_parse_arguments(ARG "" "OUT;FAMILY" "INCLUDE_DIRS;DEFINITIONS;SOURCES" ${ARGN})
+  set(result software)
+  set(why "no STM32 HAL include directories/sources given")
+  if(ARG_INCLUDE_DIRS AND ARG_SOURCES AND ARG_FAMILY)
+    string(TOLOWER "${ARG_FAMILY}" family)
+    include(CheckCSourceCompiles)
+    set(CMAKE_REQUIRED_INCLUDES ${ARG_INCLUDE_DIRS})
+    set(CMAKE_REQUIRED_DEFINITIONS)
+    foreach(def IN LISTS ARG_DEFINITIONS)
+      list(APPEND CMAKE_REQUIRED_DEFINITIONS "-D${def}")
+    endforeach()
+    set(CMAKE_REQUIRED_QUIET ON)
+    string(MAKE_C_IDENTIFIER "LAUNCHCORE_HAS_HASH_${family}_${ARG_DEFINITIONS}" cache_var)
+    check_c_source_compiles("#include \"${family}xx.h\"
+#ifndef HASH
+#error no HASH peripheral
+#endif
+int main(void) { return 0; }" ${cache_var})
+    if(${cache_var})
+      set(result stm32_hal)
+      set(why "the part has the HASH peripheral")
+    else()
+      set(why "${ARG_FAMILY} part without a HASH peripheral (or header not found)")
+    endif()
+  endif()
+  message(STATUS "LaunchCore SHA-256: ${result} (${why})")
+  set(${ARG_OUT} ${result} PARENT_SCOPE)
 endfunction()
 
 function(launchcore_report_no_sign what)
@@ -159,8 +225,8 @@ function(launchcore_report_no_sign what)
     "\n"
     "  ################################################################\n"
     "  #  LAUNCHCORE NO-SIGN BUILD: ${what}\n"
-    "  #  The bootloader accepts ONLY UNSIGNED images, bundles and\n"
-    "  #  provisioning records, and refuses signed ones. Bench boards\n"
-    "  #  only: never fly a no-sign bootloader.\n"
+    "  #  The bootloader checks NO signatures: it runs unsigned and\n"
+    "  #  signed images alike and accepts any bundle or provisioning\n"
+    "  #  record. Bench boards only: never fly a no-sign bootloader.\n"
     "  ################################################################\n")
 endfunction()

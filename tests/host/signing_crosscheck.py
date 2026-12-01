@@ -31,6 +31,7 @@ CLI_SOURCES = [
     "bootloader/src/bundle.c",
     "bootloader/src/crc32.c",
     "bootloader/src/ed25519_verify.c",
+    "bootloader/src/ed25519_monocypher.c",
     "bootloader/src/image_validate.c",
     "bootloader/src/metadata.c",
     "bootloader/src/sha256.c",

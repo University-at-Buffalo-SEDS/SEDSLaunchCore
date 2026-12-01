@@ -12,26 +12,40 @@ include(cmake/launchcore_crypto.cmake)
 # SHA-256 used by image validation and bootloader updates. stm32_hal uses the
 # STM32 HASH peripheral (bootloader/src/sha256_stm32_hal.c); the HAL include
 # directories, HAL HASH sources, and device definition are then required.
-set(LAUNCHCORE_SHA256_BACKEND "software" CACHE STRING "SHA-256 implementation: software or stm32_hal")
-set_property(CACHE LAUNCHCORE_SHA256_BACKEND PROPERTY STRINGS software stm32_hal)
+# auto (default): the HASH peripheral when the part has one and the HAL is
+# given (firmware builds), software otherwise.
+set(LAUNCHCORE_SHA256_BACKEND "auto" CACHE STRING "SHA-256 implementation: auto, software or stm32_hal")
+set_property(CACHE LAUNCHCORE_SHA256_BACKEND PROPERTY STRINGS auto software stm32_hal)
 set(LAUNCHCORE_STM32_HAL_INCLUDE_DIRS "" CACHE STRING "STM32 HAL/CMSIS include directories for LAUNCHCORE_SHA256_BACKEND=stm32_hal")
 set(LAUNCHCORE_STM32_HAL_SOURCES "" CACHE STRING "STM32 HAL sources (HASH driver and its dependencies) for LAUNCHCORE_SHA256_BACKEND=stm32_hal")
 set(LAUNCHCORE_STM32_HAL_DEFINITIONS "" CACHE STRING "Compile definitions for the STM32 HAL, e.g. STM32H563xx;USE_HAL_DRIVER")
-if(LAUNCHCORE_SHA256_BACKEND STREQUAL "software")
+set(_launchcore_sha256_backend "${LAUNCHCORE_SHA256_BACKEND}")
+if(_launchcore_sha256_backend STREQUAL "auto")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    string(REGEX MATCH "^stm32[a-z][0-9]" _launchcore_family "${LAUNCHCORE_BOARD}")
+    string(TOUPPER "${_launchcore_family}" _launchcore_family)
+    launchcore_select_sha256_backend(OUT _launchcore_sha256_backend FAMILY "${_launchcore_family}"
+      INCLUDE_DIRS ${LAUNCHCORE_STM32_HAL_INCLUDE_DIRS} DEFINITIONS ${LAUNCHCORE_STM32_HAL_DEFINITIONS}
+      SOURCES ${LAUNCHCORE_STM32_HAL_SOURCES})
+  else()
+    set(_launchcore_sha256_backend software)
+  endif()
+endif()
+if(_launchcore_sha256_backend STREQUAL "software")
   set(_launchcore_sha256_source ${LAUNCHCORE_SHA256_SOFTWARE_SOURCE})
-elseif(LAUNCHCORE_SHA256_BACKEND STREQUAL "stm32_hal")
+elseif(_launchcore_sha256_backend STREQUAL "stm32_hal")
   if(NOT LAUNCHCORE_STM32_HAL_INCLUDE_DIRS)
     message(FATAL_ERROR "LAUNCHCORE_SHA256_BACKEND=stm32_hal requires LAUNCHCORE_STM32_HAL_INCLUDE_DIRS")
   endif()
   set(_launchcore_sha256_source ${LAUNCHCORE_SHA256_STM32_HAL_SOURCE} ${LAUNCHCORE_STM32_HAL_SOURCES})
 else()
-  message(FATAL_ERROR "LAUNCHCORE_SHA256_BACKEND must be software or stm32_hal (got '${LAUNCHCORE_SHA256_BACKEND}')")
+  message(FATAL_ERROR "LAUNCHCORE_SHA256_BACKEND must be auto, software or stm32_hal (got '${LAUNCHCORE_SHA256_BACKEND}')")
 endif()
 
 # Signatures (docs/security_model.md). ON (default): the bootloader accepts
 # only images, bundles and provisioning records signed by one of
 # LAUNCHCORE_SIGNING_PUBLIC_KEYS (.pub files from tools/launchcore_keys.py
-# public). OFF: a no-sign bench bootloader that accepts only unsigned ones.
+# public). OFF: a no-sign bench bootloader that checks no signatures.
 # Host builds without keys trust the RFC 8032 test key (never on hardware).
 option(LAUNCHCORE_SIGNING "Build a signing (Ed25519) bootloader; OFF builds a no-sign bench bootloader" ON)
 set(LAUNCHCORE_SIGNING_PUBLIC_KEYS "" CACHE STRING
@@ -82,10 +96,14 @@ set(LAUNCHCORE_CORE_SOURCES
 # Ed25519 verifier; the program linking it supplies
 # launchcore_signing_public_keys() (generated for the bootloader, a test
 # table in the signature tests).
-foreach(_launchcore_variant core core_signed)
+set(LAUNCHCORE_ED25519_BACKEND "monocypher" CACHE STRING
+    "Ed25519 backend of the signing bootloader: monocypher (fast, ~11 KiB) or compact (~4 KiB, slower)")
+set_property(CACHE LAUNCHCORE_ED25519_BACKEND PROPERTY STRINGS monocypher compact)
+
+foreach(_launchcore_variant core core_signed core_signed_compact)
   add_library(launchcore_${_launchcore_variant} ${LAUNCHCORE_CORE_SOURCES})
   target_include_directories(launchcore_${_launchcore_variant} PUBLIC bootloader/include)
-  if(LAUNCHCORE_SHA256_BACKEND STREQUAL "stm32_hal")
+  if(_launchcore_sha256_backend STREQUAL "stm32_hal")
     target_include_directories(launchcore_${_launchcore_variant} PUBLIC ${LAUNCHCORE_STM32_HAL_INCLUDE_DIRS})
     target_compile_definitions(launchcore_${_launchcore_variant} PUBLIC ${LAUNCHCORE_STM32_HAL_DEFINITIONS})
   endif()
@@ -98,9 +116,11 @@ foreach(_launchcore_variant core core_signed)
   endif()
 endforeach()
 target_compile_definitions(launchcore_core PUBLIC LAUNCHCORE_SIGNING=0)
-target_sources(launchcore_core_signed PRIVATE ${LAUNCHCORE_ED25519_SOURCES})
+launchcore_add_ed25519_backend(launchcore_core_signed monocypher)
 target_include_directories(launchcore_core_signed PUBLIC "${LAUNCHCORE_MONOCYPHER_INCLUDE_DIR}")
 target_compile_definitions(launchcore_core_signed PUBLIC LAUNCHCORE_SIGNING=1)
+launchcore_add_ed25519_backend(launchcore_core_signed_compact compact)
+target_compile_definitions(launchcore_core_signed_compact PUBLIC LAUNCHCORE_SIGNING=1)
 
 set(LAUNCHCORE_UPDATE_LIB_SOURCES
   update_lib/src/boot_info_read.c
@@ -177,7 +197,11 @@ target_include_directories(launchcore_bootloader.elf PRIVATE
 )
 target_compile_definitions(launchcore_bootloader.elf PRIVATE ${LAUNCHCORE_BOARD_DEFINITIONS})
 if(LAUNCHCORE_SIGNING)
-  target_link_libraries(launchcore_bootloader.elf PRIVATE launchcore_core_signed)
+  if(LAUNCHCORE_ED25519_BACKEND STREQUAL "compact")
+    target_link_libraries(launchcore_bootloader.elf PRIVATE launchcore_core_signed_compact)
+  else()
+    target_link_libraries(launchcore_bootloader.elf PRIVATE launchcore_core_signed)
+  endif()
   target_compile_definitions(launchcore_bootloader.elf PRIVATE LAUNCHCORE_SIGNING=1)
   launchcore_add_signing_public_keys(TARGET launchcore_bootloader.elf
     KEYS ${_launchcore_signing_keys} ${_launchcore_allow_test_key})
@@ -203,6 +227,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
   foreach(arm_target
       launchcore_core
       launchcore_core_signed
+      launchcore_core_signed_compact
       launchcore_update_lib
       launchcore_update_lib_signed
       launchcore_bootloader.elf
@@ -391,10 +416,23 @@ if(BUILD_TESTING)
   add_executable(test_ed25519 tests/unit/test_ed25519.c)
   target_link_libraries(test_ed25519 PRIVATE launchcore_core_signed)
   add_test(NAME ed25519 COMMAND test_ed25519)
+  # The compact backend against the same vectors, and against Monocypher's
+  # signer on many generated and corrupted signatures.
+  add_executable(test_ed25519_compact tests/unit/test_ed25519.c
+    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c)
+  target_include_directories(test_ed25519_compact PRIVATE "${LAUNCHCORE_MONOCYPHER_INCLUDE_DIR}")
+  target_compile_definitions(test_ed25519_compact PRIVATE LAUNCHCORE_TEST_COMPACT_BACKEND=1)
+  target_link_libraries(test_ed25519_compact PRIVATE launchcore_core_signed_compact)
+  add_test(NAME ed25519_compact COMMAND test_ed25519_compact)
 
   add_executable(test_signing tests/unit/test_signing.c tests/fixtures/bootloader_main.c)
   target_link_libraries(test_signing PRIVATE launchcore_update_lib_signed)
   add_test(NAME signing COMMAND test_signing)
+  add_executable(test_signing_compact tests/unit/test_signing.c tests/fixtures/bootloader_main.c
+    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c)
+  target_include_directories(test_signing_compact PRIVATE "${LAUNCHCORE_MONOCYPHER_INCLUDE_DIR}")
+  target_link_libraries(test_signing_compact PRIVATE launchcore_core_signed_compact)
+  add_test(NAME signing_compact COMMAND test_signing_compact)
 
   # Provisioning records on both builds.
   add_executable(test_provision_nosign tests/unit/test_provision.c)
@@ -468,7 +506,7 @@ if(BUILD_TESTING)
       test_single_slot_install test_delta_update test_storage_route test_storage_lazy_erase
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
-      test_ed25519 test_signing test_signing_nosign test_provision_nosign test_provision_signing
+      test_ed25519 test_ed25519_compact test_signing test_signing_compact test_signing_nosign test_provision_nosign test_provision_signing
       test_lcrp_external_flash
       test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word
       test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed)
