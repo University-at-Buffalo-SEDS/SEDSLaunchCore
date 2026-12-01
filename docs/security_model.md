@@ -12,7 +12,7 @@ installed per board by the bootloader into internal flash
 
 | Threat | Answer |
 | --- | --- |
-| Someone with a serial cable, USB or the radio link installs their own application | Every install path (LCRP recovery, OTA staged install, bundles, delta) and every boot checks an Ed25519 signature by a key built into the bootloader. |
+| Someone with a serial cable, USB or the radio link installs their own application | On signing bootloaders, every install path (LCRP recovery, OTA staged install, bundles, delta) and every boot checks an Ed25519 signature by a key built into the bootloader. |
 | A bootloader-update bundle replaces the bootloader with a malicious one | The bundle's bootloader is signed over its SHA-256, version and size; an unsigned, re-labelled or foreign bundle is refused before anything is erased. |
 | An attacker rewrites external flash (QSPI/HyperFlash) directly, or a slot is corrupted | `LAUNCHCORE_VERIFY_AT_BOOT`: CRC32, SHA-256 and signature of the slot about to run are checked on every boot; a slot that fails is marked bad and the other slot (or recovery) runs. |
 | Rollback to an older, correctly signed bootloader | The bootloader version is inside the signed message and bundles install only versions above `LAUNCHCORE_BOOTLOADER_VERSION`. |
@@ -27,10 +27,13 @@ installed per board by the bootloader into internal flash
 
 Not covered:
 
-- **Application rollback** to an older signed image is not prevented (the
-  image version is signed, but the bootloader does not keep a minimum
-  version). Revoke the key instead when an old image must never run again
-  (see [key_management.md](key_management.md#revocation)).
+- **Application rollback** to an older signed image is allowed by design
+  (decided for 3.0: no minimum-version or anti-rollback counter). The image
+  version is signed, so nothing can relabel an old image as new, but any
+  image signed by a trusted key installs. When old images must never run
+  again (for example after a security fix), **revoke the key**: rotate to a
+  new key, re-sign the current release, and install a bootloader that no
+  longer trusts the old key ([key_management.md](key_management.md#revocation)).
 - **Confidentiality of the application** in external flash: anyone can read
   a QSPI/HyperFlash chip, and the memory-mapped window. Keep secrets out of
   the image; provision them instead. (OTFDEC on STM32H7 is future work.)
@@ -45,29 +48,32 @@ LaunchCore sources compiled into the application (they must match).
 
 | | Signing bootloader (`LAUNCHCORE_SIGNING=1`, default) | No-sign bench bootloader (`LAUNCHCORE_SIGNING=0`) |
 | --- | --- | --- |
-| Images | only `LAUNCHCORE_IMAGE_FLAG_SIGNED` images whose `signature_key_id` names a built-in key and whose signature verifies | only images **without** `LAUNCHCORE_IMAGE_FLAG_SIGNED` (signed ones are refused: a flight image never runs on a bench board by accident) |
-| Bootloader bundles | 64-byte Ed25519 signature by any built-in key | signature size 0 only |
-| Provisioning blobs | signed by a built-in key | unsigned only |
+| Images | only `LAUNCHCORE_IMAGE_FLAG_SIGNED` images whose `signature_key_id` names a built-in key and whose signature verifies | **every** image, signed (flight releases) or unsigned; signatures are carried but not checked (the bootloader has no keys) |
+| Bootloader bundles | 64-byte Ed25519 signature by any built-in key | signature size 0 or 64, not checked |
+| Provisioning blobs | signed by a built-in key | signed (not checked) or unsigned |
 | Marker | `strings` shows `LAUNCHCORE-SIGNING-ED25519`; LCRP CAPS reports mode 1 and the key ids | `LAUNCHCORE-NO-SIGN-BENCH-BUILD`; CAPS mode 0; CMake prints a warning banner |
-| Build | `launchcore_enable_signing(TARGET bl KEYS keys/flight.pub)` | `-DLAUNCHCORE_SIGNING=0`, `launchcore_report_no_sign()` |
+| Build | `launchcore_enable_signing(TARGET bl KEYS keys/seds-signing.pub)` | `-DLAUNCHCORE_SIGNING=0`, `launchcore_report_no_sign()` |
 
 Packaging labels no-sign images too: `mkimage.py --no-sign` sets
 `LAUNCHCORE_IMAGE_FLAG_NOSIGN` and prints a warning; `inspect_image.py`,
 `launchcore_sign.py verify` and the flash tool report the state. An image
 packaged without `--no-sign` and not yet signed is "unsigned (not yet
-signed)": only a no-sign bootloader runs it.
+signed)": only a no-sign bootloader runs it. Flight releases (signed) run on
+bench boards unchanged, so one set of release artifacts serves both. CRC32 and
+SHA-256 are checked on both kinds of bootloader. A no-sign bootloader offers
+no protection at all: anyone with the link can install anything.
 
 ### Moving a board from no-sign to signing
 
 1. **Wired (factory) flash**: `launchcore_flash.py --stage all` with the
    signing bootloader binary. The SWD stage replaces the bootloader; the
    app stage then needs a signed image.
-2. **Bootloader-update bundle**: the running no-sign bootloader accepts only
-   an unsigned bundle, so package the *signing* bootloader with
-   `mkbundle.py --no-sign` (and no `--app`, or an unsigned app it would
-   still accept) and send it as a bootloader update. After the reset the
-   new bootloader refuses unsigned images: install a signed application
-   next (recovery or OTA).
+2. **Bootloader-update bundle**: the running no-sign bootloader accepts any
+   bundle, so send the normal signed bundle of the signing bootloader
+   (`mkbundle.py --sign-key`) as a bootloader update. After the reset the new
+   bootloader runs only signed images: if the board's application is
+   unsigned, it falls back to recovery; install a signed application (or
+   send a combined bundle with the signed application in the first place).
 
 Going back from signing to no-sign is only possible over SWD (a signing
 bootloader never accepts an unsigned bundle).
@@ -102,42 +108,87 @@ bytes (little endian) of SHA-256 of the public key.
 
 ## Costs
 
-Measured with arm-none-eabi-gcc 14.3 `-Os -ffunction-sections`,
-`--gc-sections`, on the BSP templates (bootloader `.text`):
+Bootloader `.text` of the BSP templates (arm-none-eabi-gcc 14.3 `-Os
+-ffunction-sections`, `--gc-sections`; RFC 8032 test key):
 
-| Template (core) | 2.0.0 | 3.0 no-sign | 3.0 signing |
+| Template (core) | 2.0.0 | 3.0 no-sign | signing, Monocypher | signing, compact | signing, Monocypher + HASH | signing, compact + HASH |
+| --- | --- | --- | --- | --- | --- | --- |
+| `stm32g4_internal_basic` (M4) | 8 710 | 8 822 | 20 168 | 15 082 | no HASH | no HASH |
+| `stm32h5_internal_basic` (M33) | 8 642 | 8 754 | 20 000 | 14 822 | not measured | not measured |
+| `stm32u7_internal_basic` (M33) | 8 642 | 8 754 | 20 004 | 14 822 | not measured | not measured |
+| `stm32h7_internal_basic` (M7) | 8 730 | 8 842 | 20 232 | 15 082 | 20 680 | 15 530 |
+| `stm32h7_external_basic` (M7) | 15 798 | 15 926 | 27 320 | 22 170 | 27 768 | 22 618 |
+
+(bytes; "+ HASH" links the STM32H735 HAL HASH driver through
+`LAUNCHCORE_SHA256_BACKEND=auto`, which costs about 450 bytes more than the
+software SHA-256 but hashes in hardware.)
+
+| Ed25519 backend | Flash | Stack | One verification (instructions) | G4 @ 170 MHz | H5 @ 250 MHz | U5 @ 160 MHz | H7 @ 550 MHz |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `monocypher` (default) | ~11.1 KiB | ~2 KiB | 1.7 M | 12-16 ms | 8-11 ms | 13-17 ms | 3-5 ms |
+| `compact` (TweetNaCl) | ~6.1 KiB | ~3 KiB | 75 M | 0.55-0.7 s | 0.35-0.5 s | 0.55-0.75 s | 0.15-0.2 s |
+
+Instruction counts come from QEMU (`-icount`, MPS2 Cortex-M4/M33 models);
+cycle times assume 1.2-1.6 cycles per instruction on M4/M33 and about 1 on
+M7, so read them as estimates. Choose `compact` only where flash is short:
+verification time is paid on every boot with `LAUNCHCORE_VERIFY_AT_BOOT`.
+
+Hashing the image on every boot (`LAUNCHCORE_VERIFY_AT_BOOT`, on by default):
+
+| | Software | Hardware |
+| --- | --- | --- |
+| SHA-256 | 56 instructions/byte: 0.35-0.45 s/MiB on G4, 0.1-0.15 s/MiB on H7 | HASH peripheral (H5, H7x3/H7x5/H730, U5): one 64-byte block per few dozen AHB cycles plus the CPU feeding it; a few ms per MiB (estimate) |
+| CRC-32 | 46 instructions/byte: 0.3-0.35 s/MiB on G4, 0.1 s/MiB on H7 | not used yet (the CRC unit could be; see below) |
+
+So a 256 KiB G4 image costs about 0.2 s (Monocypher) or 0.75-0.85 s
+(compact) per boot, and a 1 MiB H7 image with the HASH peripheral about
+0.1 s plus the external-flash read time, most of it the software CRC-32.
+
+LCRP revision 2 with provisioning adds about 2.3 KiB of code
+(`recovery_lcrp.c` 1.8 KiB, `provision.c` 1.0 KiB, `provision_install.c`
+0.5 KiB, minus what 2.0 had) and `LAUNCHCORE_PROVISION_MAX_SIZE` + 48 bytes of
+RAM in the LCRP instance.
+
+### Hardware crypto per part
+
+From the register descriptions (SVD files) shipped with STM32CubeCLT 1.22:
+
+| Part | HASH (SHA-256) | PKA (ECC) | AES/CRYP |
 | --- | --- | --- | --- |
-| `stm32g4_internal_basic` (M4) | 8 710 B | 8 834 B | 20 168 B |
-| `stm32h5_internal_basic` (M33) | 8 642 B | 8 766 B | 19 992 B |
-| `stm32u7_internal_basic` (M33) | 8 642 B | 8 766 B | 19 988 B |
-| `stm32h7_internal_basic` (M7) | 8 730 B | 8 854 B | 20 232 B |
-| `stm32h7_external_basic` (M7) | 15 798 B | 15 938 B | 27 320 B |
+| STM32G474, G491 | no | no | no |
+| STM32H723 | no | no | no |
+| STM32H730, H735 (H7-Prototype, new RF board) | yes | no | yes |
+| STM32H523, H563 | yes | no | no |
+| STM32H533, H573 | yes | yes | yes |
+| STM32U575 | yes | yes | no |
+| STM32U585, U5A9 | yes | yes | yes |
 
-Ed25519 verification adds about 11.1 KiB of flash (field arithmetic, SHA-512,
-the base-point table) and needs about 2 KiB of stack
-(`crypto_eddsa_check_equation` 1 088 B plus callees). LCRP revision 2 with
-provisioning adds about 2.3 KiB of code (`recovery_lcrp.c` 1.8 KiB,
-`provision.c` 1.0 KiB, `provision_install.c` 0.5 KiB, minus what 2.0 had) and
-`LAUNCHCORE_PROVISION_MAX_SIZE` + 48 bytes of RAM in the LCRP instance.
+- **HASH** is used automatically (`LAUNCHCORE_SHA256_BACKEND=auto`) on firmware
+  builds that pass the STM32 HAL, when the part's device header defines it.
+- **PKA** accelerates ECDSA over short-Weierstrass curves such as NIST P-256,
+  not Ed25519 (an Edwards curve). Using it would mean a second signature
+  algorithm (P-256 keys and signatures for PKA boards, Ed25519 elsewhere),
+  and none of the current or planned boards has a PKA (G4, H735). It is not
+  implemented; it would save about 10 KiB only on H533/H573/U5 boards.
+- **CRC unit**: every STM32 has one that can compute the IEEE CRC-32 LaunchCore
+  uses; wiring it in would remove the largest remaining software cost of
+  verify-at-boot on H7. Not done in this release.
 
-Time, from instruction counts under QEMU (`-icount`, MPS2 Cortex-M4/M7/M33
-models; cycles depend on flash wait states and caches, so read these as
-estimates):
+### Fitting a signing bootloader on G4 boards
 
-| Operation | Instructions | G4 @ 170 MHz | H5 @ 250 MHz | U5 @ 160 MHz | H7 @ 550 MHz |
-| --- | --- | --- | --- | --- | --- |
-| One Ed25519 verification | 1.7 M | 12-16 ms | 8-11 ms | 13-17 ms | 3-5 ms |
-| Software SHA-256 | 56 / byte | 0.35-0.45 s/MiB | 0.25-0.3 s/MiB | 0.4-0.5 s/MiB | 0.1-0.15 s/MiB |
-| Software CRC-32 | 46 / byte | 0.3-0.35 s/MiB | 0.2-0.25 s/MiB | 0.3-0.4 s/MiB | 0.1 s/MiB |
+The G4 has neither HASH nor PKA, so its signing bootloader is software only:
 
-So `LAUNCHCORE_VERIFY_AT_BOOT` costs one pass over the image per boot (for a
-256 KiB G4 image about 0.2 s; for a 1 MiB H7 image about 0.25 s plus the
-external-flash read time). The STM32 HASH peripheral backend
-(`sha256_stm32_hal.c`, H5/H7/U5) removes most of the SHA-256 share. Boards
-that cannot afford it set `LAUNCHCORE_VERIFY_AT_BOOT=0`: pending images are
-still fully verified, confirmed ones get the header and policy check only,
-which no longer detects external flash rewritten behind the bootloader's
-back.
+| Board | Region today | Used today (2.x) | Monocypher signing (+11.3 KiB) | compact signing (+6.3 KiB) |
+| --- | --- | --- | --- | --- |
+| FlightComputer26 | 16 KiB | ~8.5 KB | ~20 KB: needs 24 KiB | ~15 KB: fits 16 KiB with ~1 KB spare |
+| other G4 boards | 16 KiB | measure | grow to 24-32 KiB | fits if today's use is under ~9.5 KB |
+| DAQ-Board | 32 KiB | measure | fits if today's use is under ~20 KB | fits |
+
+LCRP revision 2 with provisioning adds another ~2.3-3.3 KiB. Growing a G4
+bootloader region to 32 KiB costs 16 KiB of application flash out of
+128-512 KiB and keeps the fast backend; `compact` keeps 16 KiB regions but
+adds about 0.6 s per boot. The bootloader region and the application link
+address change together (bootloader BSP, linker generators, flash profile).
 
 ## Readout protection with this key model
 

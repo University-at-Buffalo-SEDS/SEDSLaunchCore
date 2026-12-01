@@ -102,14 +102,14 @@ python3 tools/mkimage.py --input app_slotB.bin --output app_slotB.img \
 endian, of SHA-256 of the signing public key; 0 for unsigned images. Because
 the payload SHA-256 is inside the signed bytes, the signature covers the whole
 image. A signing bootloader runs only signed images; a no-sign bootloader
-only unsigned ones ([security_model.md](security_model.md)).
+every image without checking signatures ([security_model.md](security_model.md)).
 
 Packaging and signing:
 
 ```sh
 python3 tools/mkimage.py ... --output app.slotA.img                       # unsigned, sign later
-python3 tools/launchcore_sign.py image --key-file keys/flight.lckey app.slotA.img app.slotB.img
-python3 tools/mkimage.py ... --sign-key keys/flight.lckey --output app.img  # package and sign
+python3 tools/launchcore_sign.py image --key-file keys/seds-signing.lckey app.slotA.img app.slotB.img
+python3 tools/mkimage.py ... --sign-key keys/seds-signing.lckey --output app.img  # package and sign
 python3 tools/mkimage.py ... --no-sign --output app.bench.img             # bench boards only
 python3 tools/inspect_image.py app.slotA.img                              # shows the signing state
 ```

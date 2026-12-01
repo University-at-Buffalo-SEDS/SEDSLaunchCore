@@ -52,8 +52,8 @@ bootloaders accept only bundles with `bootloader_signature_size` 0.
 
 ```sh
 python3 tools/mkbundle.py --bootloader build/Bootloader.bin --bootloader-version 4 \
-    --sign-key keys/flight.lckey --output build/boot.lcbundle
-python3 tools/launchcore_sign.py verify --pub keys/flight.pub build/boot.lcbundle
+    --sign-key keys/seds-signing.lckey --output build/boot.lcbundle
+python3 tools/launchcore_sign.py verify --pub keys/seds-signing.pub build/boot.lcbundle
 ```
 
 `mkbundle.py` needs one of `--sign-key`, `--bootloader-signature` (a raw

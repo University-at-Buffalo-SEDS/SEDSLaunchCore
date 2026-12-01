@@ -1,0 +1,19 @@
+{
+  "name": "h735-rf",
+  "device_id": "0x483",
+  "programmer": {"tool": "stm32cubeprogrammer", "connect": "port=SWD mode=UR"},
+  "bootloader": {"file": "../../build/Bootloader.bin", "address": "0x08000000", "max_size": "0x20000"},
+  "erase_sectors": [1, 2],
+  "slot_a_base": "0x08080000",
+  "app": "../../build/app.slotA.launchcore.img",
+  "recovery": {"port": "/dev/ttyACM0", "baud": 115200, "wait": 30},
+  "signing": {"public_keys": ["../../keys/seds-signing.pub"]},
+  "provision": {"entries": ["e2e-key=secret:e2e-sweet-v6"]},
+  "protect": {
+    "_comment": "STM32H735 internal-only layout from docs/porting_guide.md#stm32h735-boards; verify -ob field names with 'STM32_Programmer_CLI -c port=SWD -ob displ'",
+    "wrp": ["nWRP0=0"],
+    "rdp1": ["RDP=0xBB"],
+    "rdp2": ["RDP=0xCC"],
+    "allow_rdp2": false
+  }
+}

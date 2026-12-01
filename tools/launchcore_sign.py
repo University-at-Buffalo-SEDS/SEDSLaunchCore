@@ -2,10 +2,10 @@
 """Sign LaunchCore images, bootloader bundles and provisioning blobs with the
 Ed25519 key in an encrypted key file, asking for the passphrase once.
 
-    launchcore_sign.py image  --key-file keys/flight.lckey build/app.slotA.img build/app.slotB.img
-    launchcore_sign.py bundle --key-file keys/flight.lckey build/boot.lcbundle
-    launchcore_sign.py verify --pub keys/flight.pub build/app.slotA.img build/boot.lcbundle
-    launchcore_sign.py provision --key-file keys/flight.lckey --sequence 3 \\
+    launchcore_sign.py image  --key-file keys/seds-signing.lckey build/app.slotA.img build/app.slotB.img
+    launchcore_sign.py bundle --key-file keys/seds-signing.lckey build/boot.lcbundle
+    launchcore_sign.py verify --pub keys/seds-signing.pub build/app.slotA.img build/boot.lcbundle
+    launchcore_sign.py provision --key-file keys/seds-signing.lckey --sequence 3 \\
         --entry device-name=str:h7-001 --entry e2e-key=secret:e2e --output build/h7-001.lcprov
 
 Files are signed in place unless --output (single input) or --suffix is given.

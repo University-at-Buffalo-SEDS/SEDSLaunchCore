@@ -446,7 +446,7 @@ Default or template implementations must fail closed for bootloader flashing.
 Signature verification is part of the core (3.0): signing bootloaders
 (`LAUNCHCORE_SIGNING=1`, the default) accept only Ed25519 signatures by their
 built-in public keys on images, bundles and provisioning records; no-sign
-bench bootloaders accept only unsigned ones. See `docs/security_model.md` and
+bench bootloaders check no signatures and accept signed and unsigned ones. See `docs/security_model.md` and
 `docs/key_management.md`.
 
 Combined bundles install a strictly newer signed bootloader first, set the

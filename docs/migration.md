@@ -11,15 +11,18 @@ no mixed 2.x/3.0 operation is supported).
    pin fails to link its bootloader (`launchcore_signing_public_keys`
    undefined) until it either:
    - creates a key file and builds the bootloader with
-     `launchcore_enable_signing(TARGET <bootloader> KEYS keys/<name>.pub)`, or
+     `launchcore_enable_signing(TARGET <bootloader> KEYS keys/seds-signing.pub)`, or
    - builds bootloader and application with `LAUNCHCORE_SIGNING=0` (bench
      boards only).
+   Small bootloader regions (STM32G4 boards at 16 KiB) need either a larger
+   region (24-32 KiB, default backend) or `BACKEND compact`; see
+   [security_model.md](security_model.md#fitting-a-signing-bootloader-on-g4-boards).
 2. **Add the new sources**: `signing_policy.c` (bootloader and application),
    `signing_auth.c` (bootloader), `provision.c` (bootloader and application),
    `provision_install.c` (bootloader, with LCRP). Boards using
    `launchcore_core` from LaunchCore's CMake get them automatically.
 3. **Sign images and bundles** in the release flow:
-   `launchcore_sign.py image --key-file keys/<name>.lckey <images>` (or
+   `launchcore_sign.py image --key-file keys/seds-signing.lckey <images>` (or
    `mkimage.py --sign-key`), `mkbundle.py --sign-key` for bootloader bundles.
    `mkbundle.py` with `--bootloader` now needs one of `--sign-key`,
    `--bootloader-signature` or `--no-sign`.
@@ -46,9 +49,15 @@ no mixed 2.x/3.0 operation is supported).
 - Images carry `signature_key_id` where `reserved0` was (the header layout and
   version are otherwise unchanged); `LAUNCHCORE_IMAGE_FLAG_SIGNED` (bit 2) is
   now meaningful and `LAUNCHCORE_IMAGE_FLAG_NOSIGN` (bit 5) is new.
-- Signing bootloaders refuse unsigned images on every path, no-sign
-  bootloaders refuse signed ones; `launchcore_update_finish()` refuses the
-  same images early (`LAUNCHCORE_ERR_BAD_IMAGE`).
+- Signing bootloaders refuse unsigned images on every path; no-sign
+  bootloaders check no signatures and run signed (flight) and unsigned images
+  alike; `launchcore_update_finish()` refuses early what a signing bootloader
+  would refuse (`LAUNCHCORE_ERR_BAD_IMAGE`).
+- Application rollback to an older image signed by a trusted key is allowed
+  (no minimum version); revoke the key when old images must never run.
+- One team-wide signing key (`keys/seds-signing.lckey`/`.pub`) is the
+  documented default for every board; per-vehicle E2E keys are named secrets
+  in it, installed by provisioning.
 - `LAUNCHCORE_VERIFY_AT_BOOT` (default on with signing) verifies the full
   image on every boot and falls back to the other slot when a confirmed image
   fails; set it to 0 to keep 2.x boot times (see the costs in
@@ -73,7 +82,7 @@ no mixed 2.x/3.0 operation is supported).
 - Replace `hmac_sha256 bootloader_signature_hmac` in `cmake/launchcore_h7.cmake`
   with `signing_policy signing_auth provision provision_install` and
   `launchcore_add_bootloader_signing_key(...)` with
-  `launchcore_enable_signing(TARGET ${H7_BOOTLOADER} KEYS keys/<vehicle>.pub)`;
+  `launchcore_enable_signing(TARGET ${H7_BOOTLOADER} KEYS keys/seds-signing.pub)`;
   drop `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC` from
   `Bootloader/board_launchcore_config.h`.
 - `config/dev_bootloader_signing.key` and `tools/flight_keys.py`'s HMAC key

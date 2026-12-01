@@ -51,8 +51,8 @@ after a successful install the bootloader stays in recovery instead of
 resetting, so the host can provision and then send RESET. Other FINISH
 offsets answer 2. FINISH also applies the signature policy
 ([security_model.md](security_model.md)) and answers 7 for an unsigned image
-on a signing bootloader, an untrusted key or a bad signature, and for a
-signed image on a no-sign bootloader.
+on a signing bootloader, an untrusted key or a bad signature (no-sign
+bootloaders check no signatures).
 
 Each valid request gets exactly one response: `opcode | 0x80`, `offset` set to
 a `launchcore_recovery_status_t` (0 ok, 1 unknown command, 2 bad argument,

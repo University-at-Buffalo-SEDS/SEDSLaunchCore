@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Create and manage passphrase-encrypted LaunchCore key files (*.lckey).
 
-    launchcore_keys.py new    --key-file keys/flight.lckey --label "H7 flight 2026" [--secret e2e]
-    launchcore_keys.py public --key-file keys/flight.lckey --output keys/flight.pub
-    launchcore_keys.py info   --key-file keys/flight.lckey [--verify]
-    launchcore_keys.py rekey  --key-file keys/flight.lckey
-    launchcore_keys.py add-secret --key-file keys/flight.lckey --name e2e [--from-file e2e.key]
-    launchcore_keys.py export-secret --key-file keys/flight.lckey --name e2e --output ~/gs/e2e.key
+    launchcore_keys.py new    --key-file keys/seds-signing.lckey --label "SEDS signing 2026-27" [--secret e2e]
+    launchcore_keys.py public --key-file keys/seds-signing.lckey --output keys/seds-signing.pub
+    launchcore_keys.py info   --key-file keys/seds-signing.lckey [--verify]
+    launchcore_keys.py rekey  --key-file keys/seds-signing.lckey
+    launchcore_keys.py add-secret --key-file keys/seds-signing.lckey --name e2e [--from-file e2e.key]
+    launchcore_keys.py export-secret --key-file keys/seds-signing.lckey --name e2e --output ~/gs/e2e.key
 
 The key file is encrypted with a key derived from the passphrase (Argon2id,
 ~256 MiB, ~1 s) and is safe to commit; the passphrase is not. Passphrases are

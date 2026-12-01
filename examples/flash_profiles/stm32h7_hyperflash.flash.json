@@ -9,7 +9,7 @@
   "slot_a_base": "0x90040000",
   "app": "../../build/app.slotA.launchcore.img",
   "recovery": {"port": "/dev/ttyACM0", "baud": 115200, "wait": 30},
-  "signing": {"public_keys": ["../../keys/flight.pub"]},
+  "signing": {"public_keys": ["../../keys/seds-signing.pub"]},
   "provision": {"entries": []},
   "protect": {
     "_comment": "STM32H735: verify the field names against 'STM32_Programmer_CLI -c port=SWD -ob displ' first",

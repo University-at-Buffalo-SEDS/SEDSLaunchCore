@@ -50,7 +50,8 @@ order:
 1. **Structure**: sizes, entries ending exactly at the signature, valid and
    unique tags, zero padding and reserved bytes.
 2. **Signature**: signing bootloaders need flag 1, a key id of a built-in key
-   and a valid Ed25519 signature; no-sign bootloaders need an unsigned blob.
+   and a valid Ed25519 signature; no-sign bootloaders accept signed blobs
+   without checking them, and unsigned ones whose signature bytes are zero.
    A random host on the recovery link therefore cannot overwrite secrets.
 3. **Device binding**: a non-zero UID must equal
    `launchcore_platform_device_uid()` (the STM32 96-bit UID in the
@@ -141,7 +142,7 @@ The flash tool does it during factory flashing (it reads the board's UID and
 current sequence from CAPS/PROV_STATUS):
 
 ```sh
-python3 tools/launchcore_flash.py --profile board.flash.json --key-file keys/flight.lckey \
+python3 tools/launchcore_flash.py --profile board.flash.json --key-file keys/seds-signing.lckey \
     --provision-entry device-name=str:h7-001 --provision-entry e2e-key=secret:e2e \
     --provision-entry e2e-key-id=u32:0x48370001
 ```

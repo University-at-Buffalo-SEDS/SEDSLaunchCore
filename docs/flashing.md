@@ -32,8 +32,8 @@ gets stage 2 (it resets after FINISH); stages 3-4 need revision 2.
   "slot_a_base": "0x90040000",
   "app": "build/app.slotA.launchcore.img",
   "recovery": {"port": "/dev/ttyACM0", "baud": 115200, "wait": 30},
-  "signing": {"public_keys": ["keys/flight.pub"]},
-  "provision": {"entries": ["e2e-key=secret:e2e"]},
+  "signing": {"public_keys": ["keys/seds-signing.pub"]},
+  "provision": {"entries": ["e2e-key=secret:e2e-sweet-v6"]},
   "protect": {"wrp": ["nWRP0=0"], "rdp1": ["RDP=0xBB"], "rdp2": ["RDP=0xCC"], "allow_rdp2": false}
 }
 ```
@@ -43,12 +43,15 @@ Paths are relative to the profile. `programmer.tool` is
 (`"configs": ["interface/stlink.cfg", "target/stm32g4x.cfg"]`; no device-id
 check, no option bytes). `erase_sectors` are the metadata sectors (bank-0
 sector or page numbers as the programmer counts them). `signing.public_keys`
-lets the tool refuse a board whose bootloader trusts none of them. Examples:
+lets the tool refuse a board whose bootloader trusts none of them; with the
+team-wide key every profile lists the same `keys/seds-signing.pub`. A board
+on a no-sign bench bootloader takes the signed release image as is (the tool
+warns that nothing is verified). Examples:
 `examples/flash_profiles/`.
 
 ```sh
 python3 tools/launchcore_flash.py --profile board.flash.json \
-    --key-file keys/flight.lckey --provision-entry device-name=str:h7-001
+    --key-file keys/seds-signing.lckey --provision-entry device-name=str:h7-001
 ```
 
 Useful options: `--app`, `--bootloader`, `--port`, `--manual-reset` (press

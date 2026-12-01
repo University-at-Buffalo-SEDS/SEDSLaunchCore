@@ -78,20 +78,37 @@ Every 3.0 board chooses, explicitly, one of:
   ```cmake
   include(${LC}/cmake/launchcore_crypto.cmake)
   target_sources(MyBootloader PRIVATE ${LAUNCHCORE_SIGNING_POLICY_SOURCE} ${LAUNCHCORE_SIGNING_AUTH_SOURCE})
-  launchcore_enable_signing(TARGET MyBootloader KEYS ${CMAKE_SOURCE_DIR}/keys/flight.pub)
+  launchcore_enable_signing(TARGET MyBootloader KEYS ${CMAKE_SOURCE_DIR}/keys/seds-signing.pub)
   ```
 
-  `launchcore_enable_signing()` adds `ed25519_verify.c`, Monocypher, the
+  `launchcore_enable_signing()` adds `ed25519_verify.c` and a backend, the
   include path, `LAUNCHCORE_SIGNING=1` and a generated
-  `launchcore_signing_public_keys()`. The application compiles
-  `signing_policy.c` only (it never needs keys). Sign every image
+  `launchcore_signing_public_keys()`. The team-wide key
+  (`keys/seds-signing.pub`) is the default for every board. The application
+  compiles `signing_policy.c` only (it never needs keys). Sign every image
   (`launchcore_sign.py image` or `mkimage.py --sign-key`) and bundle
   (`mkbundle.py --sign-key`); see [key_management.md](key_management.md).
-  Budget about 11.1 KiB of flash and 2 KiB of stack for verification.
+
+  Backend: the default `monocypher` costs about 11.1 KiB of flash and 2 KiB
+  of stack and verifies in milliseconds. For small bootloader regions pass
+  `BACKEND compact` (TweetNaCl): about 6.1 KiB and 3 KiB of stack, but about
+  0.6 s per verification on a 170 MHz Cortex-M4 (paid on every boot with
+  `LAUNCHCORE_VERIFY_AT_BOOT`). STM32G4 boards with 16 KiB regions either
+  grow the region to 24-32 KiB or use `compact`
+  ([security_model.md](security_model.md#fitting-a-signing-bootloader-on-g4-boards)).
+
+  Hardware: on parts with a HASH peripheral (STM32H730/H733/H735, STM32H5
+  except H503, STM32U5) compile `sha256_stm32_hal.c` with the HAL HASH
+  driver instead of `sha256.c`; LaunchCore's CMake does it automatically
+  (`LAUNCHCORE_SHA256_BACKEND=auto`, or `launchcore_select_sha256_backend()`
+  in a board's CMake) when the HAL is given. No STM32 PKA computes Ed25519,
+  so signatures stay in software (see
+  [security_model.md](security_model.md#hardware-crypto-per-part)).
 - **No-sign bench bootloader**: compile every LaunchCore source of the
-  bootloader *and* the application with `LAUNCHCORE_SIGNING=0`, call
-  `launchcore_report_no_sign("<target>")` in CMake, package images with
-  `mkimage.py --no-sign` and bundles with `mkbundle.py --no-sign`.
+  bootloader *and* the application with `LAUNCHCORE_SIGNING=0` and call
+  `launchcore_report_no_sign("<target>")` in CMake. It checks no signatures:
+  signed flight releases and unsigned images (`mkimage.py --no-sign`) both
+  run, so bench boards can use the release artifacts.
 
 A signing build without a key table fails to link
 (`launchcore_signing_public_keys` undefined) rather than accepting anything.
@@ -106,6 +123,29 @@ example `0x1FFF7590` on G4, `0x08FFF800` on H5, `0x0BFA0700` on U5,
 `0x1FF1E800` on H7; check the reference manual). Compile `provision.c` into
 bootloader and application and `provision_install.c` into the bootloader.
 Details: [provisioning.md](provisioning.md).
+
+## STM32H735 boards
+
+The H7-Prototype and the new RF board use the STM32H735 (device id `0x483`,
+1 MiB internal flash in eight 128 KiB sectors, 32-byte flash word, HASH and
+CRYP, no PKA, 96-bit UID at `0x1FF1E800`).
+
+- With OCTOSPI HyperFlash/HyperRAM (or another external NOR) for the slots,
+  start from `stm32h7_external_basic`: its defaults are the H735 Prototype's,
+  including the provisioning record in sector 6 and the UID hook; the flash
+  profile is `examples/flash_profiles/stm32h7_hyperflash.flash.json`.
+- Internal flash only: 1 MiB is tight with 128 KiB sectors. A layout that
+  keeps A/B slots: sector 0 bootloader, 1-2 metadata copies, 3 provisioning
+  record, 4-5 slot A (256 KiB), 6-7 slot B (256 KiB), and no persistent
+  store (it needs two more erase-aligned sectors); or a single 512 KiB slot
+  A with the persistent store in sectors 6-7. `stm32h7_internal_basic` is a
+  2 MiB H743-style starting point; copy its storage file and adjust the
+  layout, and use `drivers/stm32h7/stm32h7_flash_storage.c` for the real
+  flash backend.
+- Either way: build with the HAL to get the HASH peripheral, set
+  `"device_id": "0x483"` in the flash profile, and use the 32-byte write
+  unit for metadata and provisioning (`LAUNCHCORE_PROVISION_WRITE_ALIGN` 32
+  is the default).
 
 ## Flashing boards with external memory
 

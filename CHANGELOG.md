@@ -13,8 +13,9 @@ host tools move together; see [docs/migration.md](docs/migration.md).
   bundles and provisioning records signed with Ed25519 by a built-in public
   key, and fail to link without a key table
   (`launchcore_enable_signing()`). `LAUNCHCORE_SIGNING=0` is an explicit
-  no-sign bench build that accepts only unsigned objects and refuses signed
-  ones (marked in the binary, in LCRP CAPS and with a CMake warning).
+  no-sign bench build that checks no signatures, so signed flight releases
+  and unsigned images both run on bench boards (marked in the binary, in LCRP
+  CAPS and with a CMake warning).
 - HMAC-SHA256 bootloader signatures are removed (`hmac_sha256.c`,
   `bootloader_signature_hmac.c`, `sign_bootloader.py`,
   `launchcore_add_bootloader_signing_key()`, the
@@ -30,11 +31,16 @@ host tools move together; see [docs/migration.md](docs/migration.md).
 - `launchcore_storage_layout_t` gains `provision_base`/`provision_size`;
   `launchcore_lcrp_t` gains the provisioning buffer.
 - `build.py flash --tool launchcore` takes `--profile`.
+- `LAUNCHCORE_SHA256_BACKEND` defaults to `auto` (the HASH peripheral on
+  firmware builds given the HAL, when the part has one).
 
 ### Added
 
-- Ed25519 verification with Monocypher 4.0.2 (vendored,
-  BSD-2-Clause/CC0) in `ed25519_verify.c`; `signing_policy.c` (application
+- Ed25519 verification in `ed25519_verify.c` with two backends: Monocypher
+  4.0.2 (default, BSD-2-Clause/CC0, ~11 KiB, milliseconds) and a compact one
+  on TweetNaCl (public domain, ~6 KiB, ~0.6 s on a 170 MHz M4) for small
+  bootloader regions (`LAUNCHCORE_ED25519_BACKEND`,
+  `launchcore_enable_signing(BACKEND compact)`); `signing_policy.c` (application
   and bootloader) and `signing_auth.c` (bootloader). Up to four keys for key
   rotation via transition bundles.
 - `LAUNCHCORE_VERIFY_AT_BOOT` (default with signing): CRC32, SHA-256 and
@@ -64,8 +70,11 @@ host tools move together; see [docs/migration.md](docs/migration.md).
 - `tools/launchcore_venv.py` and pinned `tools/requirements.txt`: tools create
   `.venv` (uv when available) and install their packages on first use.
 - `stm32h7_external_basic`: provisioning region (sector 6) and device UID.
-- Docs: security model, key management, provisioning, flashing; porting
-  guide sections for signing, provisioning and external-memory flashing.
+- Docs: security model (including hardware crypto per part and how G4 boards
+  fit a signing bootloader), key management (one team-wide key by default;
+  revocation as the rollback mitigation, no anti-rollback counter),
+  provisioning, flashing; porting guide sections for signing, provisioning,
+  STM32H735 boards and external-memory flashing.
 - Tests: RFC 8032 vectors, every signing accept/refuse case on every
   install and boot path, key rotation, boot fallback, no-sign policy,
   provisioning on both builds, LCRP revision 2 over pipes, external-flash

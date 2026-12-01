@@ -23,7 +23,7 @@ programmer cannot write directly:
 Boards describe themselves in a JSON profile (docs/flashing.md):
 
     launchcore_flash.py --profile board.flash.json --app build/app.slotA.img \\
-        --key-file keys/flight.lckey --provision-entry device-name=str:h7-001 \\
+        --key-file keys/seds-signing.lckey --provision-entry device-name=str:h7-001 \\
         --provision-entry e2e-key=secret:e2e
 
 --dry-run prints every programmer command and LCRP step without touching
