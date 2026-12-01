@@ -15,6 +15,8 @@
  *     next boot adopts again
  *   - a trial that never confirms: rejected after max_boot_attempts and not
  *     adopted again; a different image is
+ *   - an erase reported as failed after it erased (DAQ): metadata0 blank,
+ *     metadata1 intact, recovery; adopted once erases work
  *   - blank metadata keeps meaning "wait in recovery" (H7 factory flow)
  *   - update / recovery flags, another pending slot: no adoption
  */
@@ -72,6 +74,15 @@ static launchcore_storage_status_t tear_write(uint32_t addr, const void *data, u
         }
     }
     return launchcore_storage_mock_driver.write(addr, data, len);
+}
+
+/* A driver whose erase reports failure after erasing (the DAQ bootloader's
+ * ICACHE wait timing out after a successful page erase, 2026-11-30). */
+static bool erase_reports_failure;
+static launchcore_storage_status_t failing_erase(uint32_t addr, uint32_t len)
+{
+    launchcore_storage_status_t status = launchcore_storage_mock_driver.erase(addr, len);
+    return erase_reports_failure && is_metadata(addr) ? LAUNCHCORE_STORAGE_ERR_ERASE : status;
 }
 
 static launchcore_storage_driver_t driver;
@@ -263,6 +274,36 @@ static void test_factory_flash_over_stale_metadata(void)
     /* Later boots run the confirmed image without writing metadata. */
     assert(boot() == entry());
     assert(latest().sequence == 177u);
+}
+
+/* The DAQ readback (metadata0 blank, metadata1 still the stale record) is
+ * what a commit leaves when the storage driver reports an erase as failed
+ * after erasing: nothing is lost (the journal's other page stands), the
+ * bootloader holds in recovery, and once erases work the image is adopted. */
+static void test_erase_failure_leaves_metadata0_blank(void)
+{
+    uint8_t old_image[IMAGE_SIZE], image[IMAGE_SIZE];
+    uint32_t a = launchcore_slot_base(LAUNCHCORE_SLOT_A);
+    erase_metadata();
+    make_image(old_image, a, 5, SIGN_TEAM);
+    make_image(image, a, 6, SIGN_TEAM);
+    put_record(layout()->metadata1_base, 174u, image_hash(old_image));
+    flash_slot_a(image);
+    put_record(layout()->metadata0_base, 1u, image_hash(image));
+
+    erase_reports_failure = true;
+    assert(boot() == 0u); /* held in recovery */
+    erase_reports_failure = false;
+    launchcore_metadata_t m0, m1;
+    assert(!record_at(layout()->metadata0_base, &m0));
+    uint8_t blank[64];
+    assert(launchcore_storage_driver()->read(layout()->metadata0_base, blank, sizeof(blank)) == 0);
+    for (size_t i = 0; i < sizeof(blank); ++i) assert(blank[i] == 0xFFu); /* erased, never written */
+    assert(record_at(layout()->metadata1_base, &m1) && m1.sequence == 174u);
+    assert(memcmp(m1.slot_a_hash, image_hash(old_image), 32) == 0);
+
+    assert(boot() == entry());
+    assert_pending_trial(image, 1u);
 }
 
 /* The same boot when the flash also cleared metadata1 (the fixed factory
@@ -512,10 +553,12 @@ int main(void)
 #endif
     driver = launchcore_storage_mock_driver;
     driver.write = tear_write;
+    driver.erase = failing_erase;
     launchcore_storage_set_driver(&driver);
     assert(launchcore_storage_init() == LAUNCHCORE_STORAGE_OK);
 
     test_factory_flash_over_stale_metadata();
+    test_erase_failure_leaves_metadata0_blank();
     test_factory_flash_with_metadata_erased();
     test_swd_app_flash();
     test_bad_images_go_to_recovery();
