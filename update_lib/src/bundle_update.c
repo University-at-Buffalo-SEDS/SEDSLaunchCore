@@ -19,7 +19,7 @@ static bundle_update_state_t state;
 
 static bool validate_bootloader_artifact(const launchcore_bundle_header_t *bundle)
 {
-    uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE];
+    _Alignas(4) uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE]; /* word runs for the CRC unit and HASH */
     launchcore_sha256_ctx_t sha256;
     uint32_t crc32 = 0u;
     uint32_t remaining = bundle->bootloader_size;

@@ -88,7 +88,7 @@ __attribute__((weak)) void launchcore_sha256_lock(void) {}
 __attribute__((weak)) void launchcore_sha256_unlock(void) {}
 #endif
 
-static HAL_StatusTypeDef accumulate_block(const uint8_t *block, uint32_t size)
+static HAL_StatusTypeDef accumulate_blocks(const uint8_t *block, uint32_t size)
 {
 #if LAUNCHCORE_SHA256_STM32_HAL_API == 2
     return HAL_HASH_Accumulate(&launchcore_hhash, block, size, LAUNCHCORE_SHA256_STM32_HAL_TIMEOUT_MS);
@@ -107,10 +107,21 @@ static HAL_StatusTypeDef accumulate_last(const uint8_t *data, uint32_t size, uin
 }
 
 /* Only whole 64-byte blocks go to the peripheral before final, so every
- * accumulate call is a multiple of 4 bytes as the HAL requires. */
+ * accumulate call is a multiple of 4 bytes as the HAL requires. Runs of whole
+ * blocks from a word-aligned caller buffer go to the HAL in one call (the HAL
+ * reads its input a word at a time); the rest is copied through ctx->block. */
+#define LAUNCHCORE_SHA256_HAL_MAX_RUN 0x40000000u
 static void feed_blocks(launchcore_sha256_ctx_t *ctx, const uint8_t *data, size_t len)
 {
     while (len != 0u) {
+        if (ctx->used == 0u && len >= sizeof(ctx->block) && ((uintptr_t)data & 3u) == 0u) {
+            size_t run = len - (len % sizeof(ctx->block));
+            if (run > LAUNCHCORE_SHA256_HAL_MAX_RUN) run = LAUNCHCORE_SHA256_HAL_MAX_RUN;
+            if (accumulate_blocks(data, (uint32_t)run) != HAL_OK) hash_failed = true;
+            data += run;
+            len -= run;
+            continue;
+        }
         size_t take = sizeof(ctx->block) - ctx->used;
         if (take > len) take = len;
         memcpy(&ctx->block[ctx->used], data, take);
@@ -118,7 +129,7 @@ static void feed_blocks(launchcore_sha256_ctx_t *ctx, const uint8_t *data, size_
         data += take;
         len -= take;
         if (ctx->used == sizeof(ctx->block)) {
-            if (accumulate_block(ctx->block, (uint32_t)sizeof(ctx->block)) != HAL_OK) hash_failed = true;
+            if (accumulate_blocks(ctx->block, (uint32_t)sizeof(ctx->block)) != HAL_OK) hash_failed = true;
             ctx->used = 0u;
         }
     }

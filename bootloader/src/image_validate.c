@@ -44,7 +44,7 @@ launchcore_image_status_t launchcore_image_validate_stored(const launchcore_imag
     launchcore_image_status_t status = launchcore_image_validate_header(header);
     if (status != LAUNCHCORE_IMAGE_OK) return status;
 
-    uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE];
+    _Alignas(4) uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE]; /* word runs for the CRC unit and HASH */
     launchcore_sha256_ctx_t sha256;
     uint32_t crc32 = 0u;
     uint32_t remaining = header->image_size;

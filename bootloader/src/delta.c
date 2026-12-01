@@ -31,7 +31,7 @@ bool launchcore_delta_header_is_valid(const launchcore_delta_header_t *header, u
 
 static delta_io_status_t stored_hash(uint32_t address, uint32_t size, uint8_t hash[32])
 {
-    uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE];
+    _Alignas(4) uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE]; /* word runs for the CRC unit and HASH */
     launchcore_sha256_ctx_t ctx;
     launchcore_sha256_init(&ctx);
     while (size != 0u) {
@@ -53,7 +53,7 @@ static delta_io_status_t decode_to_slot(uint32_t source, uint32_t encoded_size, 
     uint32_t destination, uint32_t output_size, uint32_t expected_crc, bool write_output)
 {
     const launchcore_storage_driver_t *storage = launchcore_storage_driver();
-    uint8_t output[LAUNCHCORE_VALIDATE_CHUNK_SIZE];
+    _Alignas(4) uint8_t output[LAUNCHCORE_VALIDATE_CHUNK_SIZE];
     uint32_t input_offset = 0u;
     uint32_t output_offset = 0u;
     uint32_t buffered = 0u;

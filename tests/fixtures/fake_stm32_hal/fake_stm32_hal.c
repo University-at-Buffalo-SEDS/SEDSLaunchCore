@@ -60,7 +60,10 @@ static HAL_StatusTypeDef accumulate(const uint8_t *in, uint32_t size)
         fake_hash.bad_size_calls++;
         return HAL_ERROR;
     }
+    if ((size % 64u) != 0u) fake_hash.partial_block_calls++;
+    if (((uintptr_t)in & 3u) != 0u) fake_hash.unaligned_calls++;
     if (fake_hash.fail_accumulate_call == fake_hash.accumulate_calls) return HAL_TIMEOUT;
+    fake_hash.accumulated_bytes += size;
     fake_sw_sha256_update(&engine, in, size);
     return HAL_OK;
 }

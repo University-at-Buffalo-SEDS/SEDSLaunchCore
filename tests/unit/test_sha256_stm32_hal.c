@@ -75,37 +75,43 @@ static void test_known_vectors(void)
     assert(fake_hash.last_timeout == LAUNCHCORE_SHA256_STM32_HAL_TIMEOUT_MS);
 }
 
-/* Every length around the 64-byte block boundary, fed in every split, must
- * match the software digest, and the peripheral only sees whole blocks. */
+/* Every length around the 64-byte block boundary, fed in every split from an
+ * aligned and an unaligned buffer, must match the software digest, and the
+ * peripheral only sees whole blocks from word-aligned memory. */
 static void test_block_boundaries(void)
 {
-    uint8_t data[200];
-    for (size_t i = 0; i < sizeof(data); ++i) data[i] = (uint8_t)(i * 131u + 7u);
+    static _Alignas(4) uint8_t storage[204];
+    for (size_t i = 0; i < sizeof(storage); ++i) storage[i] = (uint8_t)(i * 131u + 7u);
     const size_t lengths[] = {0u, 1u, 3u, 55u, 56u, 63u, 64u, 65u, 119u, 127u, 128u, 129u, 192u, 200u};
     const size_t steps[] = {1u, 3u, 4u, 63u, 64u, 65u, 200u};
     int digests = 0;
     reset();
-    for (size_t li = 0; li < sizeof(lengths) / sizeof(lengths[0]); ++li) {
-        size_t len = lengths[li];
-        uint8_t expected[32];
-        fake_sw_sha256(data, len, expected);
-        for (size_t si = 0; si < sizeof(steps) / sizeof(steps[0]); ++si) {
-            launchcore_sha256_ctx_t ctx;
-            uint8_t out[32];
-            uint32_t accumulates_before = fake_hash.accumulate_calls;
-            launchcore_sha256_init(&ctx);
-            assert(lock_depth == 1); /* held from init to final */
-            for (size_t off = 0; off < len; off += steps[si]) {
-                size_t n = len - off < steps[si] ? len - off : steps[si];
-                launchcore_sha256_update(&ctx, data + off, n);
+    for (size_t misalign = 0; misalign < 4u; misalign += 3u) { /* direct runs and copied blocks */
+        const uint8_t *data = storage + misalign;
+        for (size_t li = 0; li < sizeof(lengths) / sizeof(lengths[0]); ++li) {
+            size_t len = lengths[li];
+            uint8_t expected[32];
+            fake_sw_sha256(data, len, expected);
+            for (size_t si = 0; si < sizeof(steps) / sizeof(steps[0]); ++si) {
+                launchcore_sha256_ctx_t ctx;
+                uint8_t out[32];
+                uint64_t accumulated_before = fake_hash.accumulated_bytes;
+                launchcore_sha256_init(&ctx);
+                assert(lock_depth == 1); /* held from init to final */
+                for (size_t off = 0; off < len; off += steps[si]) {
+                    size_t n = len - off < steps[si] ? len - off : steps[si];
+                    launchcore_sha256_update(&ctx, data + off, n);
+                }
+                assert(launchcore_sha256_final(&ctx, out));
+                digests++;
+                assert(memcmp(out, expected, 32u) == 0);
+                assert(fake_hash.accumulated_bytes - accumulated_before == (len / 64u) * 64u);
             }
-            assert(launchcore_sha256_final(&ctx, out));
-            digests++;
-            assert(memcmp(out, expected, 32u) == 0);
-            assert(fake_hash.accumulate_calls - accumulates_before == len / 64u);
         }
     }
     assert(fake_hash.bad_size_calls == 0u);
+    assert(fake_hash.partial_block_calls == 0u);
+    assert(fake_hash.unaligned_calls == 0u);
     assert(fake_hash.calls_while_idle == 0u);
     assert_released(digests);
 }
@@ -136,6 +142,45 @@ static void test_init_failure(void)
     assert_released(2);
 }
 
+/* Whole blocks from an aligned buffer reach the HAL in one call; from an
+ * unaligned one, a block at a time through the context. Same digest. */
+static void test_aligned_runs(void)
+{
+    static _Alignas(4) uint8_t storage[4100];
+    for (size_t i = 0; i < sizeof(storage); ++i) storage[i] = (uint8_t)(i * 17u + (i >> 7u));
+    uint8_t expected[32], out[32];
+    reset();
+    fake_sw_sha256(storage, 4096u, expected);
+    assert(launchcore_sha256(storage, 4096u, out) && memcmp(out, expected, 32u) == 0);
+    assert(fake_hash.accumulate_calls == 1u && fake_hash.accumulated_bytes == 4096u);
+
+    reset();
+    fake_sw_sha256(storage + 1, 4096u, expected);
+    assert(launchcore_sha256(storage + 1, 4096u, out) && memcmp(out, expected, 32u) == 0);
+    assert(fake_hash.accumulate_calls == 64u && fake_hash.unaligned_calls == 0u);
+
+    /* A partial block first: the context fills it, then the aligned rest runs
+     * directly when the caller's pointer is aligned again. */
+    reset();
+    launchcore_sha256_ctx_t ctx;
+    fake_sw_sha256(storage, 4100u, expected);
+    launchcore_sha256_init(&ctx);
+    launchcore_sha256_update(&ctx, storage, 64u + 4u);
+    launchcore_sha256_update(&ctx, storage + 68, 60u);
+    launchcore_sha256_update(&ctx, storage + 128, 4100u - 128u);
+    assert(launchcore_sha256_final(&ctx, out) && memcmp(out, expected, 32u) == 0);
+    assert(fake_hash.accumulate_calls == 3u);
+    assert(fake_hash.partial_block_calls == 0u && fake_hash.unaligned_calls == 0u);
+    assert_released(1);
+
+    /* A failing run fails the digest closed. */
+    reset();
+    fake_hash.fail_accumulate_call = 1u;
+    assert(!launchcore_sha256(storage, 4096u, out));
+    assert(memcmp(out, zero_digest, 32u) == 0);
+    assert_released(1);
+}
+
 static void test_accumulate_failure(void)
 {
     uint8_t data[300];
@@ -145,7 +190,12 @@ static void test_accumulate_failure(void)
         reset();
         fake_hash.fail_accumulate_call = failing;
         memset(out, 0xA5, sizeof(out));
-        assert(!launchcore_sha256(data, sizeof(data), out));
+        launchcore_sha256_ctx_t ctx;
+        launchcore_sha256_init(&ctx);
+        for (size_t off = 0; off < sizeof(data); off += 64u) {
+            launchcore_sha256_update(&ctx, data + off, sizeof(data) - off < 64u ? sizeof(data) - off : 64u);
+        }
+        assert(!launchcore_sha256_final(&ctx, out));
         assert(memcmp(out, zero_digest, 32u) == 0);
         assert(fake_hash.last_calls == 0u); /* final never reaches the HAL */
         assert_released(1);
@@ -189,6 +239,7 @@ int main(void)
     test_known_vectors();
     test_block_boundaries();
     test_init_failure();
+    test_aligned_runs();
     test_accumulate_failure();
     test_final_failure();
     test_invalid_arguments();

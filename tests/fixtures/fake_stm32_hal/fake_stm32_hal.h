@@ -72,6 +72,9 @@ typedef struct {
     uint32_t accumulate_calls;
     uint32_t last_calls;
     uint32_t bad_size_calls;      /* accumulate sizes not a multiple of 4 */
+    uint32_t partial_block_calls; /* accumulate sizes not whole 64-byte blocks */
+    uint32_t unaligned_calls;     /* accumulate input not word aligned */
+    uint64_t accumulated_bytes;
     uint32_t calls_while_idle;    /* accumulate/last without a successful init */
     uint32_t last_timeout;
 } fake_hash_state_t;

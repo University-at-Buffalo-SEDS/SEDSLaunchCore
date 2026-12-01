@@ -65,7 +65,7 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_verify_staged
     launchcore_bootloader_update_status_t status = launchcore_bootloader_update_validate_manifest(manifest);
     if (status != LAUNCHCORE_BOOTLOADER_UPDATE_OK) return status;
 
-    uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE];
+    _Alignas(4) uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE]; /* word runs for the CRC unit and HASH */
     launchcore_sha256_ctx_t sha256;
     uint32_t crc32 = 0u;
     uint32_t remaining = manifest->bootloader_image_size;

@@ -80,7 +80,7 @@ launchcore_app_install_status_t launchcore_install_staged_application(launchcore
     if (storage->erase(target_base, target_size) != LAUNCHCORE_STORAGE_OK) {
         return fail_install(md, LAUNCHCORE_UPDATE_REASON_FLASH, true);
     }
-    uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE];
+    _Alignas(4) uint8_t chunk[LAUNCHCORE_VALIDATE_CHUNK_SIZE]; /* word runs for the CRC unit and HASH */
     uint32_t offset = 0u;
     while (offset < md->staged_app_size) {
         uint32_t chunk_size = md->staged_app_size - offset;
