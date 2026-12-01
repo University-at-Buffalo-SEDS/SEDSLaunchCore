@@ -51,8 +51,6 @@ def main() -> None:
         parser.error("--app must be a packaged LaunchCore image")
     if app:
         app_signed = bool(struct.unpack_from("<I", app, 64)[0] & (1 << 2))
-        if args.no_sign and app_signed:
-            parser.error("--no-sign bundle with a signed --app: no-sign bootloaders refuse signed images")
         if (args.sign_key or args.bootloader_signature) and not app_signed:
             parser.error("signed bundle with an unsigned --app: sign the image first (launchcore_sign.py image)")
 

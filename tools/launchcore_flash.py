@@ -247,6 +247,7 @@ class Flasher:
         self.open_transport = open_transport or (lambda: lcrp.open_transport(self._port(), options.baud))
         self.caps: Optional[lcrp.Caps] = None
         self.sent_blob: Optional[bytes] = None
+        self.board_reset = False  # the bootloader reset itself after FINISH
         self._keys = None
 
     # -- helpers ------------------------------------------------------------
@@ -282,10 +283,8 @@ class Flasher:
             self.log("warn", "LCRP revision 1 bootloader: signing mode unknown; it decides at FINISH")
             return
         if caps.signing_mode == 0:
-            if image.signed:
-                raise FlashError("the board runs a NO-SIGN bench bootloader, which refuses signed images: "
-                                 "package with mkimage.py --no-sign, or flash a signing bootloader first")
-            self.log("warn", "NO-SIGN bench bootloader: the board accepts unsigned images only. Never fly it.")
+            self.log("warn", "NO-SIGN bench bootloader: it checks no signatures and runs any image "
+                             f"(this one is {image.describe()}). Never fly it.")
             return
         if not image.signed:
             raise FlashError(f"the bootloader requires signed images (keys "
@@ -378,9 +377,11 @@ class Flasher:
         if self.caps is not None and self.caps.slot_a_base != image.fields["slot_base_addr"]:
             raise FlashError(f"the bootloader's slot A is 0x{self.caps.slot_a_base:08X}, the image is linked "
                              f"for 0x{image.fields['slot_base_addr']:08X}")
-        stay = self.caps is not None and self.caps.finish_stay and "provision" in self.o.stages
+        stay = self.caps is not None and self.caps.finish_stay and \
+            any(s in self.o.stages for s in ("provision", "verify"))
         lcrp.upload(port, data, progress=lcrp.make_progress_printer(), slot_base=self.profile.slot_a_base,
                     stay=stay)
+        self.board_reset = not stay
         self.log("ok", "application installed and validated by the bootloader")
 
     def provision_inputs(self) -> tuple:
@@ -434,6 +435,9 @@ class Flasher:
             if status.state != 1 or status.sha256 != signing.provision_digest(self.sent_blob):
                 raise FlashError("verification failed: the board's provisioning record differs from the blob sent")
             self.log("ok", "provisioning record verified (SHA-256)")
+        if self.board_reset:
+            self.log("ok", "the bootloader reset into the application after FINISH (revision 1: no stay)")
+            return
         lcrp.require_ok(lcrp.transact(port, lcrp.OP_RESET), "RESET")
         self.log("ok", "board reset into the application; it confirms itself after its health checks")
 

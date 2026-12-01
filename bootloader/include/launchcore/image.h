@@ -72,8 +72,6 @@ typedef enum {
     LAUNCHCORE_IMAGE_ERR_UNSIGNED,
     /* Bad signature, unknown key id, or inconsistent signing flags. */
     LAUNCHCORE_IMAGE_ERR_SIGNATURE,
-    /* A no-sign bootloader found a signed image (it only runs unsigned ones). */
-    LAUNCHCORE_IMAGE_ERR_SIGNING_MODE,
 } launchcore_image_status_t;
 
 /* Bytes of the header covered by its signature: everything before the

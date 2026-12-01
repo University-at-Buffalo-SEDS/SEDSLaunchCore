@@ -135,8 +135,7 @@ def test_signing_checks_before_upload(tmp_path: Path) -> None:
     with pytest.raises(lf.FlashError, match="does not trust"):
         f.check_signing(signed, caps(1, (0x99999999,)))
     f.check_signing(signed, caps(1, (0x1234ABCD,)))
-    with pytest.raises(lf.FlashError, match="NO-SIGN bench bootloader"):
-        f.check_signing(signed, caps(0))
+    f.check_signing(signed, caps(0))  # flight images run on bench boards
     f.check_signing(nosign, caps(0))
     f.check_signing(unsigned, caps(0))
 
@@ -167,7 +166,7 @@ def test_lcrp_stages_against_the_c_bootloader(tmp_path: Path, device) -> None:
     assert "sequence 1" in text and "provisioning record verified" in text and "board reset" in text
 
 
-def test_signed_image_refused_by_no_sign_board_before_upload(tmp_path: Path, device) -> None:
+def test_signed_flight_image_installs_on_no_sign_board(tmp_path: Path, device) -> None:
     profile = write_profile(tmp_path)
 
     class Signer:
@@ -177,12 +176,14 @@ def test_signed_image_refused_by_no_sign_board_before_upload(tmp_path: Path, dev
             return bytes(64)
 
     (tmp_path / "app.img").write_bytes(signing.sign_image(cross.make_image(0x0, 3000), Signer()))
+    logs = []
     with cross.PipeDevice(device) as port:
-        f = lf.Flasher(lf.Profile.load(profile), lf.Options(stages=("app",), manual_reset=True, wait=5),
-                       runner=no_runner, open_transport=lambda: _NoClose(port), log=lambda k, m: None)
-        with pytest.raises(lf.FlashError, match="NO-SIGN bench bootloader"):
-            f.run()
-        assert lcrp.require_ok(lcrp.transact(port, lcrp.OP_INFO), "INFO").expected_offset == 0  # nothing sent
+        f = lf.Flasher(lf.Profile.load(profile), lf.Options(stages=("app", "verify"), manual_reset=True, wait=5),
+                       runner=no_runner, open_transport=lambda: _NoClose(port), log=lambda k, m: logs.append(m))
+        f.run()
+        code, err = port.finish()
+    assert code == 0 and "pending_slot=0" in err, (code, err)
+    assert any("checks no signatures" in m for m in logs)
 
 
 class _NoClose:

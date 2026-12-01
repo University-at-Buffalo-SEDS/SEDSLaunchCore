@@ -197,13 +197,16 @@ static void test_signature_policy(void)
     buf[LAUNCHCORE_PROVISION_PREFIX + 12] = 21u;                          /* sequence bumped */
     assert(launchcore_provision_install(buf, len) == LAUNCHCORE_PROVISION_ERR_SIGNATURE);
 #else
-    assert(install(20, NULL, 1) == LAUNCHCORE_PROVISION_ERR_SIGNATURE);   /* signed: refused */
     size_t len = build(buf, 20, entries, 3, NULL, 0);
-    buf[LAUNCHCORE_PROVISION_PREFIX + len - 1u] = 1u;                    /* non-zero signature */
+    buf[LAUNCHCORE_PROVISION_PREFIX + len - 1u] = 1u;                    /* "unsigned" with a signature */
     assert(launchcore_provision_install(buf, len) == LAUNCHCORE_PROVISION_ERR_SIGNATURE);
+    launchcore_provision_info_t before;
+    assert(launchcore_provision_info(&before) == LAUNCHCORE_PROVISION_OK && before.sequence == 10u);
+    assert(install(20, NULL, 1) == LAUNCHCORE_PROVISION_OK);              /* signed: accepted, unchecked */
 #endif
     launchcore_provision_info_t info;
-    assert(launchcore_provision_info(&info) == LAUNCHCORE_PROVISION_OK && info.sequence == 10u);
+    assert(launchcore_provision_info(&info) == LAUNCHCORE_PROVISION_OK &&
+        info.sequence == (LAUNCHCORE_SIGNING ? 10u : 20u));
 }
 
 static void test_corruption(void)

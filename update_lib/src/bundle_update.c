@@ -87,7 +87,7 @@ launchcore_status_t launchcore_bundle_update_finish(void)
     }
     if (bundle.bootloader_size != 0u && !validate_bootloader_artifact(&bundle)) return LAUNCHCORE_ERR_BAD_IMAGE;
     /* Refuse early what the bootloader would refuse: an unsigned bootloader
-     * for a signing build, a signed one for a no-sign build. */
+     * for a signing build; no-sign builds take 0 or 64 bytes. */
     if (bundle.bootloader_size != 0u &&
         !launchcore_bootloader_signature_size_ok(bundle.bootloader_signature_size)) {
         return LAUNCHCORE_ERR_BAD_IMAGE;

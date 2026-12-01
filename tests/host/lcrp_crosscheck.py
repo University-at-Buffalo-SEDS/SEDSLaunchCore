@@ -198,7 +198,8 @@ def unsigned_provision_blob(sequence: int, name: bytes = b"bench-01") -> bytes:
 
 def run_revision2(device: Path) -> None:
     """CAPS, install with FINISH_STAY, provisioning (store, verify, resend,
-    rollback, signed blob refused by the no-sign device), then RESET."""
+    rollback, a signed blob accepted unchecked by the no-sign device), then
+    RESET."""
     with PipeDevice(device) as port:
         caps = lcrp.caps(port)
         assert caps is not None and caps.revision == 2 and caps.signing == "no-sign"
@@ -217,16 +218,19 @@ def run_revision2(device: Path) -> None:
             assert error.operation == "PROV_COMMIT" and error.status == 8
         else:
             raise AssertionError("older provisioning sequence accepted")
-        signed = bytearray(unsigned_provision_blob(4))
-        struct.pack_into("<H", signed, 22, 1)            # flags: SIGNED
-        signed[-64:] = bytes([0x5A]) * 64
+        fake = bytearray(unsigned_provision_blob(4))
+        fake[-64:] = bytes([0x5A]) * 64                  # signature bytes on an "unsigned" blob
         try:
-            lcrp.provision(port, bytes(signed))
+            lcrp.provision(port, bytes(fake))
         except lcrp.StatusError as error:
             assert error.status == 7
         else:
-            raise AssertionError("signed provisioning blob accepted by a no-sign bootloader")
-        assert lcrp.provision_status(port).sequence == 3
+            raise AssertionError("unsigned blob with signature bytes accepted")
+        signed = bytearray(unsigned_provision_blob(4))
+        struct.pack_into("<H", signed, 22, 1)            # flags: SIGNED (not checked by no-sign)
+        struct.pack_into("<I", signed, 16, 0x12345678)   # key id
+        signed[-64:] = bytes([0x5A]) * 64
+        assert lcrp.provision(port, bytes(signed)).sequence == 4
         lcrp.require_ok(lcrp.transact(port, lcrp.OP_RESET), "RESET")
         code, err = port.finish()
         assert code == 0 and "pending_slot=0" in err, (code, err)

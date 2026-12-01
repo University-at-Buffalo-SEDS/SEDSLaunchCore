@@ -1,7 +1,7 @@
 /*
- * No-sign (LAUNCHCORE_SIGNING=0) bench bootloader: accepts unsigned images and
- * bundles only, refuses anything carrying a signature, so a flight image never
- * runs on a bench board by accident and the mode mismatch is visible.
+ * No-sign (LAUNCHCORE_SIGNING=0) bench bootloader: holds no keys, checks no
+ * signatures, runs unsigned and signed (flight) images alike; CRC and SHA-256
+ * integrity checks still apply.
  */
 #include "launchcore/boot.h"
 #include "launchcore/bootloader_update.h"
@@ -72,26 +72,29 @@ int main(void)
     (void)launchcore_metadata_read_latest(&md);
     assert(launchcore_boot_check_slot(&md, LAUNCHCORE_SLOT_A, true, &header) == LAUNCHCORE_UPDATE_REASON_NONE);
 
-    /* Signed (flight) image: refused on install, and at boot if written
-     * straight into the slot. */
+    /* Signed (flight) image: accepted on install and at boot. The no-sign
+     * bootloader has no keys, so the signature (here garbage) is carried,
+     * not checked. */
     make_image(image, LAUNCHCORE_IMAGE_FLAG_SIGNED, 0x12345678u);
-    assert(launchcore_image_check_signing_policy((launchcore_image_header_t *)image) ==
-        LAUNCHCORE_IMAGE_ERR_SIGNING_MODE);
-    assert(install(image) == LAUNCHCORE_RECOVERY_ERR_SIGNATURE);
+    assert(launchcore_image_check_signing_policy((launchcore_image_header_t *)image) == LAUNCHCORE_IMAGE_OK);
+    assert(install(image) == LAUNCHCORE_RECOVERY_OK);
     (void)launchcore_metadata_read_latest(&md);
-    assert(md.update_reason == LAUNCHCORE_UPDATE_REASON_SIGNATURE);
-    uint32_t a = launchcore_slot_base(LAUNCHCORE_SLOT_A);
-    assert(launchcore_storage_driver()->erase(a, 0x1000u) == LAUNCHCORE_STORAGE_OK);
-    assert(launchcore_storage_driver()->write(a, image, IMAGE_SIZE) == LAUNCHCORE_STORAGE_OK);
-    assert(launchcore_boot_check_slot(&md, LAUNCHCORE_SLOT_A, false, &header) == LAUNCHCORE_UPDATE_REASON_SIGNATURE);
+    assert(md.pending_slot == LAUNCHCORE_SLOT_A);
+    assert(launchcore_boot_check_slot(&md, LAUNCHCORE_SLOT_A, true, &header) == LAUNCHCORE_UPDATE_REASON_NONE);
 
-    /* Bundles: unsigned accepted, any signature refused. */
+    /* Integrity still applies: a corrupted payload is refused. */
+    image[HEADER_SIZE + 10u] ^= 1u;
+    assert(install(image) == LAUNCHCORE_RECOVERY_ERR_BAD_IMAGE);
+
+    /* Bundles: unsigned and signed (unchecked) accepted; a malformed length
+     * is not. */
     uint8_t sha[32] = {1};
     assert(launchcore_bootloader_authenticate(sha, 2u, 100u, NULL, 0u));
     uint8_t sig[64] = {0};
-    assert(!launchcore_bootloader_authenticate(sha, 2u, 100u, sig, 64u));
+    assert(launchcore_bootloader_authenticate(sha, 2u, 100u, sig, 64u));
     assert(!launchcore_bootloader_authenticate(sha, 2u, 100u, sig, 1u));
-    assert(launchcore_bootloader_signature_size_ok(0u) && !launchcore_bootloader_signature_size_ok(64u));
+    assert(launchcore_bootloader_signature_size_ok(0u) && launchcore_bootloader_signature_size_ok(64u));
+    assert(!launchcore_bootloader_signature_size_ok(32u));
     puts("signing_nosign: ok");
     return 0;
 }

@@ -45,21 +45,24 @@ void launchcore_signing_image_message(const launchcore_image_header_t *header,
 launchcore_image_status_t launchcore_image_check_signing_policy(const launchcore_image_header_t *header)
 {
     if (header == NULL) return LAUNCHCORE_IMAGE_ERR_MAGIC;
-    bool signed_image = (header->image_flags & LAUNCHCORE_IMAGE_FLAG_SIGNED) != 0u;
 #if LAUNCHCORE_SIGNING
-    if (!signed_image) return LAUNCHCORE_IMAGE_ERR_UNSIGNED;
+    if ((header->image_flags & LAUNCHCORE_IMAGE_FLAG_SIGNED) == 0u) return LAUNCHCORE_IMAGE_ERR_UNSIGNED;
     if ((header->image_flags & LAUNCHCORE_IMAGE_FLAG_NOSIGN) != 0u || header->signature_key_id == 0u) {
         return LAUNCHCORE_IMAGE_ERR_SIGNATURE;
     }
-#else
-    if (signed_image) return LAUNCHCORE_IMAGE_ERR_SIGNING_MODE;
 #endif
+    /* No-sign builds run signed (flight) and unsigned images alike; they hold
+     * no keys, so a signature is carried but not checked. */
     return LAUNCHCORE_IMAGE_OK;
 }
 
 bool launchcore_bootloader_signature_size_ok(uint32_t signature_len)
 {
-    return signature_len == (LAUNCHCORE_SIGNING ? LAUNCHCORE_ED25519_SIGNATURE_SIZE : 0u);
+#if LAUNCHCORE_SIGNING
+    return signature_len == LAUNCHCORE_ED25519_SIGNATURE_SIZE;
+#else
+    return signature_len == 0u || signature_len == LAUNCHCORE_ED25519_SIGNATURE_SIZE;
+#endif
 }
 
 #if !LAUNCHCORE_SIGNING

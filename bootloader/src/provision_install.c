@@ -58,7 +58,9 @@ static launchcore_provision_status_t authenticate(uint8_t *buffer, size_t blob_l
         return LAUNCHCORE_PROVISION_ERR_SIGNATURE;
     }
 #else
-    if (signed_blob || header->key_id != 0u || !all_zero(signature, LAUNCHCORE_PROVISION_SIGNATURE_SIZE)) {
+    /* No-sign: signed blobs are accepted without a check (no keys); an
+     * unsigned one must not pretend to carry a signature. */
+    if (!signed_blob && (header->key_id != 0u || !all_zero(signature, LAUNCHCORE_PROVISION_SIGNATURE_SIZE))) {
         return LAUNCHCORE_PROVISION_ERR_SIGNATURE;
     }
 #endif

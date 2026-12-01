@@ -37,10 +37,11 @@ bool launchcore_bootloader_authenticate(const uint8_t sha256[32], uint32_t versi
     for (unsigned int i = 0u; i < 4u; ++i) p[4u + i] = (uint8_t)(size >> (8u * i));
     return launchcore_ed25519_verify(0u, signature, message, sizeof(message));
 #else
+    /* No-sign: unsigned and signed (not checked) bundles alike. */
     (void)version;
     (void)size;
     (void)signature;
-    return signature_len == 0u;
+    return launchcore_bootloader_signature_size_ok(signature_len);
 #endif
 }
 

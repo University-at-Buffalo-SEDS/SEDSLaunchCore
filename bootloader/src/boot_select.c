@@ -48,7 +48,7 @@ static launchcore_update_reason_t image_failure_reason(launchcore_image_status_t
     if (status == LAUNCHCORE_IMAGE_ERR_IMAGE_HASH) return LAUNCHCORE_UPDATE_REASON_SHA256;
     if (status == LAUNCHCORE_IMAGE_ERR_STORAGE) return LAUNCHCORE_UPDATE_REASON_STORAGE;
     if (status == LAUNCHCORE_IMAGE_ERR_UNSIGNED) return LAUNCHCORE_UPDATE_REASON_UNSIGNED;
-    if (status == LAUNCHCORE_IMAGE_ERR_SIGNATURE || status == LAUNCHCORE_IMAGE_ERR_SIGNING_MODE) {
+    if (status == LAUNCHCORE_IMAGE_ERR_SIGNATURE) {
         return LAUNCHCORE_UPDATE_REASON_SIGNATURE;
     }
     return LAUNCHCORE_UPDATE_REASON_HEADER;

@@ -20,7 +20,7 @@ launchcore_status_t launchcore_update_finish(void)
     uint32_t exec_base = launchcore_slot_base(state->staged_install ? LAUNCHCORE_SLOT_A : state->slot);
     if (header.slot_base_addr != exec_base) return LAUNCHCORE_ERR_BAD_IMAGE;
     /* Refuse early what the bootloader would refuse: an unsigned image for a
-     * signing bootloader, a signed one for a no-sign bootloader. The
+     * signing bootloader. (No-sign bootloaders run every image.) The
      * bootloader verifies the signature itself. */
     if (launchcore_image_check_signing_policy(&header) != LAUNCHCORE_IMAGE_OK) return LAUNCHCORE_ERR_BAD_IMAGE;
     launchcore_image_status_t image_status = launchcore_image_validate_stored(&header, base + header.header_size);
