@@ -1,0 +1,28 @@
+{
+  "cipher": {
+    "name": "chacha20-poly1305",
+    "nonce": "3Y22Qiys7kcDprp0"
+  },
+  "ciphertext": "3bQhkeCGfeNu4TX4hu4mJW+Wi3y2z9bNgXprW7CLTT2/2NQ9C3mTqZE4YkXRq5RqTs8Hb7TTnyBJzAUIPOXNa50gC3zLUr0sTDDydJ+UrLJAnPdMr7YUjrLx1bX4acar6J6oCGB0eLfI+JbpBEOc1UaqXUXYzE9n00dzAB0K7h8=",
+  "created": "2026-12-01T03:32:44+00:00",
+  "format": "launchcore-keyfile",
+  "kdf": {
+    "iterations": 3,
+    "memory_kib": 262144,
+    "name": "argon2id",
+    "parallelism": 4,
+    "salt": "UbyHMInSpRiJgK0+VITPENLQ9bphKaUMQJSauxI8ZBk=",
+    "version": 19
+  },
+  "label": "SEDS team signing key",
+  "public": {
+    "secrets": [],
+    "signing": {
+      "algorithm": "ed25519",
+      "fingerprint": "SHA256:931a838c8477e3bccb9dcf49d8ff39c3",
+      "key_id": "0x8c831a93",
+      "public_key": "0f81c055199310fd22669e724da30bff0672cf4b9f9647d0472ea01ed528cdfe"
+    }
+  },
+  "version": 1
+}
