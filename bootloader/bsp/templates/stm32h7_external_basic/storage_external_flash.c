@@ -1,6 +1,7 @@
 /*
  * Storage for the STM32H7 HyperBus template:
- *   internal flash  metadata x2, persistent store, bootloader staging
+ *   internal flash  metadata x2, persistent store, bootloader staging,
+ *                   provisioning record
  *                   (launchcore_stm32h7_flash_storage_driver)
  *   HyperFlash      slot A, slot B, execute in place
  *                   (launchcore_hyperflash_storage_driver)
@@ -35,6 +36,8 @@ static const launchcore_storage_layout_t layout = {
     .slot_erase_size = BOARD_HYPERFLASH_SECTOR_BYTES,
     .slot_b_is_delta = false,
     .supports_xip = true,
+    .provision_base = BOARD_PROVISION_BASE,
+    .provision_size = BOARD_PROVISION_SIZE,
 };
 
 /* Internal flash: the bootloader sector is not writable through storage
@@ -44,6 +47,9 @@ static const launchcore_region_t internal_writable[] = {
     {BOARD_METADATA1_BASE, BOARD_METADATA_BYTES},
     {BOARD_PERSIST_BASE, BOARD_PERSIST_SIZE},
     {BOARD_BOOTLOADER_STAGING_BASE, BOARD_BOOTLOADER_STAGING_SIZE},
+    /* Bootloader only: an application build of this table must leave the
+     * provisioning record out of its writable windows. */
+    {BOARD_PROVISION_BASE, BOARD_PROVISION_SIZE},
 };
 
 static const launchcore_region_t external_writable[] = {

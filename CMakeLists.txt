@@ -404,6 +404,14 @@ if(BUILD_TESTING)
   target_link_libraries(test_provision_signing PRIVATE launchcore_core_signed)
   add_test(NAME provision_signing COMMAND test_provision_signing)
 
+  # Bootloader flashing of an external-flash board (H7 route table): LCRP
+  # revision 2, Ed25519 over the HyperFlash slot, provisioning to internal flash.
+  add_executable(test_lcrp_external_flash tests/unit/test_lcrp_external_flash.c
+    bootloader/src/recovery_lcrp.c bootloader/src/storage_route.c)
+  target_compile_definitions(test_lcrp_external_flash PRIVATE LAUNCHCORE_LCRP_WRITE_ALIGN=16u)
+  target_link_libraries(test_lcrp_external_flash PRIVATE launchcore_core_signed)
+  add_test(NAME lcrp_external_flash COMMAND test_lcrp_external_flash)
+
   # The no-sign policy: unsigned accepted, signed refused everywhere.
   add_executable(test_signing_nosign tests/unit/test_signing_nosign.c)
   target_link_libraries(test_signing_nosign PRIVATE launchcore_update_lib)
@@ -461,6 +469,7 @@ if(BUILD_TESTING)
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
       test_ed25519 test_signing test_signing_nosign test_provision_nosign test_provision_signing
+      test_lcrp_external_flash
       test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word
       test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)

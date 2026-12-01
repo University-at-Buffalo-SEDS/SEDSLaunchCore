@@ -204,6 +204,23 @@ bool platform_recovery_requested(void)
     return launchcore_board_recovery_requested();
 }
 
+/* ------------------------------------------------------------------ device UID */
+#include "launchcore/provision.h"
+
+/* The 96-bit STM32H7 unique id (RM0468 61.1), zero padded: LCRP CAPS reports
+ * it and provisioning blobs can be bound to it. */
+bool launchcore_platform_device_uid(uint8_t uid[LAUNCHCORE_PROVISION_UID_SIZE])
+{
+#if H7_HW
+    const volatile uint8_t *src = (const volatile uint8_t *)UID_BASE;
+    for (unsigned int i = 0u; i < LAUNCHCORE_PROVISION_UID_SIZE; ++i) uid[i] = i < 12u ? src[i] : 0u;
+    return true;
+#else
+    (void)uid;
+    return false;
+#endif
+}
+
 /* ------------------------------------------------------------------ bootloader self-update */
 /* Bundle signatures are checked by the core (launchcore_bootloader_authenticate,
  * Ed25519 with the keys built into this bootloader) before this runs. */

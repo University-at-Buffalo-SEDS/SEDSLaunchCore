@@ -12,7 +12,8 @@
  *   0x08040000  LaunchCore metadata copy 1 128 KiB  sector 2
  *   0x08060000  persistent store          256 KiB  sectors 3-4
  *   0x080A0000  bootloader update staging 128 KiB  sector 5
- *   0x080C0000  reserved                  256 KiB  sectors 6-7
+ *   0x080C0000  provisioning record       128 KiB  sector 6 (device secrets)
+ *   0x080E0000  reserved                  128 KiB  sector 7
  *
  * HyperFlash (64 MiB, memory mapped at 0x90000000 by OCTOSPI1, 256 KiB sectors):
  *   0x90000000  guard (never written)
@@ -46,6 +47,10 @@
 #define BOARD_PERSIST_SIZE 0x00040000u
 #define BOARD_BOOTLOADER_STAGING_BASE 0x080A0000u
 #define BOARD_BOOTLOADER_STAGING_SIZE 0x00020000u
+/* Provisioning record (launchcore/provision.h): internal flash, so an RDP
+ * regression erases it. Never writable by the application. */
+#define BOARD_PROVISION_BASE 0x080C0000u
+#define BOARD_PROVISION_SIZE 0x00020000u
 
 /* HyperFlash geometry (S26HL512T). */
 #define BOARD_HYPERFLASH_BASE 0x90000000u
