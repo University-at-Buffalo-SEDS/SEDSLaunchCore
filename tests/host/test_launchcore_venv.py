@@ -113,7 +113,7 @@ def test_offline_install_failure_is_clear(tmp_path: Path, requirements: Path) ->
         lv.venv_python(Path(cmd[-1])).parent.mkdir(parents=True)
         return subprocess.CompletedProcess(cmd, 0)
 
-    with pytest.raises(lv.BootstrapError, match="offline"):
+    with pytest.raises(lv.BootstrapError, match="not writable.*network"):
         lv.execute(p, Path("/x/tool.py"), [], run=run, execv=lambda *a: None, requirements=requirements)
     assert not (p.venv / lv.STAMP_NAME).exists()
 
@@ -137,3 +137,51 @@ def test_default_location_is_gitignored() -> None:
     pins = [line for line in (ROOT / "tools" / "requirements.txt").read_text().splitlines()
             if line and not line.startswith("#")]
     assert pins and all("==" in line for line in pins)
+
+
+def test_unwritable_uv_cache_retries_without_cache(tmp_path: Path, requirements: Path) -> None:
+    venv = fake_venv(tmp_path, requirements, stamped=False)
+    p = lv.Plan(("install", "reexec"), "/bin/uv", venv)
+    calls = []
+
+    def run(cmd, check):
+        calls.append(cmd)
+        if cmd[:3] == ["/bin/uv", "pip", "install"] and "--no-cache" not in cmd:
+            raise subprocess.CalledProcessError(2, cmd)  # "Failed to write to the client cache"
+        return subprocess.CompletedProcess(cmd, 0)
+
+    execs = []
+    lv.execute(p, Path("/x/tool.py"), [], run=run, execv=lambda *a: execs.append(a), requirements=requirements)
+    assert "--no-cache" in calls[1]
+    assert len(calls) == 2
+    assert (venv / lv.STAMP_NAME).exists() and execs
+
+
+def test_uv_failing_twice_falls_back_to_the_venv_pip(tmp_path: Path, requirements: Path) -> None:
+    venv = fake_venv(tmp_path, requirements, stamped=False)
+    p = lv.Plan(("install", "reexec"), "/bin/uv", venv)
+    calls = []
+
+    def run(cmd, check):
+        calls.append(cmd)
+        if cmd[0] == "/bin/uv":
+            raise subprocess.CalledProcessError(2, cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    lv.execute(p, Path("/x/tool.py"), [], run=run, execv=lambda *a: None, requirements=requirements)
+    py = str(lv.venv_python(venv))
+    assert calls[2] == [py, "-m", "ensurepip", "--upgrade"]
+    assert calls[3][:4] == [py, "-m", "pip", "install"]
+    assert (venv / lv.STAMP_NAME).exists()
+
+
+def test_all_install_attempts_failing_is_one_clear_error(tmp_path: Path, requirements: Path) -> None:
+    venv = fake_venv(tmp_path, requirements, stamped=False)
+    p = lv.Plan(("install", "reexec"), "/bin/uv", venv)
+
+    def run(cmd, check):
+        raise subprocess.CalledProcessError(2, cmd)
+
+    with pytest.raises(lv.BootstrapError, match="uv cache clean"):
+        lv.execute(p, Path("/x/tool.py"), [], run=run, execv=lambda *a: None, requirements=requirements)
+    assert not (venv / lv.STAMP_NAME).exists()

@@ -15,8 +15,10 @@ store; pinned in tools/requirements.txt). Each tool calls ensure() first:
 Packages are only ever installed into that venv, never into the interpreter
 that started the tool. The venv lives in <LaunchCore>/.venv (git-ignored), or
 wherever LAUNCHCORE_VENV points. LAUNCHCORE_NO_VENV=1 disables the bootstrap
-(the tool then reports the missing packages). Offline, a missing package is a
-clear error with the command to run by hand.
+(the tool then reports the missing packages). A failed uv install (often an
+unwritable uv cache, e.g. ~/.cache/uv once created with sudo) is retried with
+`uv pip install --no-cache`, then with the venv's own pip. When every attempt
+fails the error names the likely causes and the command to run by hand.
 """
 
 from __future__ import annotations
@@ -136,6 +138,36 @@ def install_commands(venv: Path, uv: Optional[str], requirements: Path = REQUIRE
     return [[py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(requirements)]]
 
 
+def fallback_install_commands(venv: Path, uv: Optional[str], requirements: Path = REQUIREMENTS) -> list[list[list[str]]]:
+    """Attempts after the first install command fails, in order. uv's shared
+    cache can be unwritable (a cache directory once created by `sudo uv`, a
+    full or read-only home): retry uv without the cache, then use the venv's
+    own pip (a uv-made venv has no pip until ensurepip adds it)."""
+    if not uv:
+        return []
+    py = str(venv_python(venv))
+    return [
+        [[uv, "pip", "install", "--quiet", "--no-cache", "--python", py, "-r", str(requirements)]],
+        [[py, "-m", "ensurepip", "--upgrade"],
+         [py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(requirements)]],
+    ]
+
+
+def _install(venv: Path, uv: Optional[str], requirements: Path, run: Callable) -> None:
+    attempts = [install_commands(venv, uv, requirements), *fallback_install_commands(venv, uv, requirements)]
+    for index, commands in enumerate(attempts):
+        try:
+            for cmd in commands:
+                run(cmd, check=True)
+            return
+        except (OSError, subprocess.CalledProcessError) as error:
+            if index == len(attempts) - 1:
+                raise
+            nxt = "uv without its cache" if index == 0 else "the venv's pip"
+            _log(f"install failed ({error}); retrying with {nxt}. If uv's cache is not writable, "
+                 "fix its ownership (for example `sudo chown -R \"$USER\" ~/.cache/uv`) or run `uv cache clean`.")
+
+
 def execute(p: Plan, script: Path, argv: Sequence[str], *, run: Callable = subprocess.run,
             execv: Callable = os.execve, requirements: Path = REQUIREMENTS) -> None:
     """Carry out a plan; returns only when the plan is empty (or execv is a fake)."""
@@ -156,13 +188,14 @@ def execute(p: Plan, script: Path, argv: Sequence[str], *, run: Callable = subpr
                 run(cmd, check=True)
         if "install" in p.actions:
             _log(f"installing {requirements.name} with {'uv' if p.uv else 'pip'}")
-            for cmd in install_commands(venv, p.uv, requirements):
-                run(cmd, check=True)
+            _install(venv, p.uv, requirements, run)
             (venv / STAMP_NAME).write_text(requirements_digest(requirements) + "\n")
     except (OSError, subprocess.CalledProcessError) as error:
         raise BootstrapError(
-            f"could not prepare {venv}: {error}.\nIf this machine is offline, install the packages "
-            f"from a machine with network access or a local wheelhouse:\n"
+            f"could not prepare {venv}: {error}.\nThe output above says why. Common causes: uv's cache "
+            "is not writable (`sudo chown -R \"$USER\" ~/.cache/uv`, or `uv cache clean`), no network "
+            "access, or a package index that cannot be reached. To install by hand (offline: from a "
+            f"local wheelhouse with --no-index --find-links DIR):\n"
             f"  {venv_python(venv)} -m pip install -r {requirements}") from error
     py = venv_python(venv)
     env = dict(os.environ, **{REEXEC_MARK: "1"})
