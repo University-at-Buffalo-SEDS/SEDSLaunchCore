@@ -1,0 +1,21 @@
+{
+  "name": "h7-prototype",
+  "device_id": "0x483",
+  "programmer": {"tool": "stm32cubeprogrammer", "connect": "port=SWD mode=UR"},
+  "bootloader": {"file": "../../build/stm32h7_external_basic/launchcore_bootloader.bin",
+                 "address": "0x08000000", "max_size": "0x20000"},
+  "erase_sectors": [1, 2],
+  "persist_sectors": [3, 4],
+  "slot_a_base": "0x90040000",
+  "app": "../../build/app.slotA.launchcore.img",
+  "recovery": {"port": "/dev/ttyACM0", "baud": 115200, "wait": 30},
+  "signing": {"public_keys": ["../../keys/flight.pub"]},
+  "provision": {"entries": []},
+  "protect": {
+    "_comment": "STM32H735: verify the field names against 'STM32_Programmer_CLI -c port=SWD -ob displ' first",
+    "wrp": ["nWRP0=0"],
+    "rdp1": ["RDP=0xBB"],
+    "rdp2": ["RDP=0xCC"],
+    "allow_rdp2": false
+  }
+}

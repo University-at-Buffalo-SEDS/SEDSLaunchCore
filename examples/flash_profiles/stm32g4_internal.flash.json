@@ -1,0 +1,13 @@
+{
+  "name": "g4-board",
+  "device_id": "0x469",
+  "programmer": {"tool": "openocd", "configs": ["interface/stlink.cfg", "target/stm32g4x.cfg"]},
+  "bootloader": {"file": "../../build/stm32g4_internal_basic/launchcore_bootloader.bin",
+                 "address": "0x08000000", "max_size": "0x8000"},
+  "erase_sectors": [16, 17],
+  "slot_a_base": "0x08010000",
+  "app": "../../build/app.slotA.launchcore.img",
+  "recovery": {"port": "/dev/ttyACM0", "baud": 115200, "wait": 30},
+  "signing": {"public_keys": []},
+  "protect": {}
+}

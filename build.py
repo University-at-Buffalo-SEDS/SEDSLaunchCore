@@ -127,13 +127,19 @@ def command_memory_map(args: argparse.Namespace) -> None:
 
 
 def flash_with_launchcore(args: argparse.Namespace) -> list[str]:
-    return [
-        sys.executable,
-        str(ROOT / "tools" / "launchcore_flash.py"),
-        str(args.image),
-        "--slot",
-        args.slot,
-    ]
+    """tools/launchcore_flash.py: bootloader over SWD, then the app (and
+    provisioning) through the bootloader's LCRP recovery link."""
+    if args.profile is None:
+        raise SystemExit("--tool launchcore needs --profile <board>.flash.json (see docs/flashing.md)")
+    if args.slot != "A":
+        raise SystemExit("recovery installs slot A only; pass the slot-A image")
+    cmd = [sys.executable, str(ROOT / "tools" / "launchcore_flash.py"), "--profile", str(args.profile),
+           "--stage", args.stage]
+    if args.image is not None:
+        cmd += ["--app", str(args.image)]
+    if args.dry_run:
+        cmd.append("--dry-run")
+    return cmd
 
 
 def flash_with_cube_programmer(args: argparse.Namespace) -> list[str]:
@@ -151,6 +157,8 @@ def flash_with_cube_programmer(args: argparse.Namespace) -> list[str]:
 
 
 def command_flash(args: argparse.Namespace) -> None:
+    if args.tool == "stm32cubeprogrammer" and args.image is None:
+        raise SystemExit("--tool stm32cubeprogrammer needs --image")
     if args.tool == "launchcore":
         cmd = flash_with_launchcore(args)
     elif args.tool == "stm32cubeprogrammer":
@@ -224,8 +232,10 @@ def main() -> None:
 
     flash_parser = subparsers.add_parser("flash", help="Flash an image using a selected flashing backend.")
     flash_parser.add_argument("--tool", choices=["launchcore", "stm32cubeprogrammer"], default="launchcore")
-    flash_parser.add_argument("--image", required=True, type=Path, help="Image file to flash.")
+    flash_parser.add_argument("--image", type=Path, help="Image file to flash (slot-A image for --tool launchcore).")
     flash_parser.add_argument("--slot", choices=["A", "B"], default="A", help="LaunchCore slot for recovery flashing.")
+    flash_parser.add_argument("--profile", type=Path, help="Board flash profile for --tool launchcore.")
+    flash_parser.add_argument("--stage", default="all", help="launchcore_flash.py stages (default all).")
     flash_parser.add_argument("--address", help="Target address for raw programmer flashing, e.g. 0x90000000.")
     flash_parser.add_argument("--connect", help="STM32CubeProgrammer connection string, e.g. port=SWD.")
     flash_parser.add_argument("--cube-programmer", default="STM32_Programmer_CLI", help="STM32CubeProgrammer CLI executable.")
