@@ -77,7 +77,7 @@ IMAGE_FIELDS = (
     "magic", "header_version", "header_size", "image_size", "image_crc32", "image_sha256",
     "version_major", "version_minor", "version_patch", "version_build", "image_flags",
     "slot_base_addr", "vector_table_addr", "load_addr", "entry_addr", "min_bootloader_version",
-    "reserved0", "reserved1", "signature", "header_crc32",
+    "signature_key_id", "reserved1", "signature", "header_crc32",
 )
 
 

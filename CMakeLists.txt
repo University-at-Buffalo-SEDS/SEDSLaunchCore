@@ -390,6 +390,13 @@ if(BUILD_TESTING)
   target_link_libraries(test_signing_nosign PRIVATE launchcore_update_lib)
   add_test(NAME signing_nosign COMMAND test_signing_nosign)
 
+  # tools/launchcore_sign.py output checked by the C verifier.
+  add_executable(signing_verify_cli tests/fixtures/signing_verify_cli.c)
+  target_link_libraries(signing_verify_cli PRIVATE launchcore_core_signed)
+  add_test(NAME signing_tools_crosscheck
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host/signing_crosscheck.py"
+            "$<TARGET_FILE:signing_verify_cli>")
+  set_tests_properties(signing_tools_crosscheck PROPERTIES SKIP_RETURN_CODE 77)
   # Writer and reader compiled into the test, with the board hook enabled.
   add_executable(test_boot_info tests/unit/test_boot_info.c
     bootloader/src/boot_info.c update_lib/src/boot_info_read.c)

@@ -21,7 +21,7 @@ def main() -> None:
         "magic", "header_version", "header_size", "image_size", "image_crc32", "image_sha256",
         "version_major", "version_minor", "version_patch", "version_build", "image_flags",
         "slot_base_addr", "vector_table_addr", "load_addr", "entry_addr", "min_bootloader_version",
-        "reserved0", "reserved1", "signature", "header_crc32",
+        "signature_key_id", "reserved1", "signature", "header_crc32",
     ]
     info = dict(zip(names, fields))
     for key in names:
@@ -35,6 +35,14 @@ def main() -> None:
     print(f"header_crc_ok: {zlib.crc32(data[:HEADER_CRC_OFFSET]) & 0xFFFFFFFF == info['header_crc32']}")
     print(f"image_crc_ok: {zlib.crc32(payload) & 0xFFFFFFFF == info['image_crc32']}")
     print(f"image_sha256_ok: {hashlib.sha256(payload).digest() == info['image_sha256']}")
+    flags = info["image_flags"]
+    if flags & (1 << 2):
+        signing = f"signed, key id 0x{info['signature_key_id']:08X} (verify: launchcore_sign.py verify --pub ...)"
+    elif flags & (1 << 5):
+        signing = "UNSIGNED (--no-sign): no-sign bench bootloaders only"
+    else:
+        signing = "UNSIGNED: sign with launchcore_sign.py image before a signing bootloader accepts it"
+    print(f"signing: {signing}")
 
 
 if __name__ == "__main__":

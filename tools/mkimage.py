@@ -241,6 +241,15 @@ def main() -> None:
     parser.add_argument("--min-bootloader-version", type=parse_u32, default=1)
     parser.add_argument("--xip", action="store_true")
     parser.add_argument("--copy-ram", action="store_true")
+    signing_mode = parser.add_mutually_exclusive_group()
+    signing_mode.add_argument("--sign-key", type=Path, metavar="KEYFILE",
+                              help="sign the image with this encrypted key file (.lckey); asks for the "
+                                   "passphrase. Without it the image is left for launchcore_sign.py image")
+    signing_mode.add_argument("--no-sign", action="store_true",
+                              help="label the image as unsigned on purpose, for a no-sign (bench) "
+                                   "bootloader; signing bootloaders refuse it")
+    parser.add_argument("--passphrase-fd", type=int, help="with --sign-key: read the passphrase from this fd")
+    parser.add_argument("--passphrase-file", type=Path, help="with --sign-key: read the passphrase from this file")
     args = parser.parse_args()
     if args.header_size is None:
         args.header_size = default_header_size(args.cpu)
@@ -270,7 +279,29 @@ def main() -> None:
     header_crc = zlib.crc32(hdr) & 0xFFFFFFFF
     packed_header = hdr + struct.pack("<I", header_crc)
     padding = bytes(args.header_size - len(packed_header))
-    args.output.write_bytes(packed_header + padding + payload)
+    image = packed_header + padding + payload
+    if args.no_sign or args.sign_key is not None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import launchcore_signing as signing
+    if args.no_sign:
+        image = signing.mark_nosign(image)
+        print("mkimage.py: warning: NO-SIGN image: only a no-sign (bench) bootloader runs it; "
+              "signing bootloaders refuse it", file=sys.stderr)
+    elif args.sign_key is not None:
+        import launchcore_venv
+        try:
+            launchcore_venv.ensure(["cryptography"], __file__)
+        except launchcore_venv.BootstrapError as error:
+            raise SystemExit(f"mkimage.py: {error}")
+        import launchcore_keyfile as keyfile
+        source = keyfile.PassphraseSource(fd=args.passphrase_fd, file=args.passphrase_file)
+        try:
+            with keyfile.open_keys(args.sign_key, source) as keys:
+                image = signing.sign_image(image, keys)
+                print(f"mkimage.py: signed {args.output.name} with key id 0x{keys.key_id:08x}")
+        except (keyfile.KeyFileError, signing.SigningError) as error:
+            raise SystemExit(f"mkimage.py: {error}")
+    args.output.write_bytes(image)
 
 
 if __name__ == "__main__":
