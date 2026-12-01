@@ -41,6 +41,7 @@ DEVICE_SOURCES = [
     "bootloader/src/image_validate.c",
     "bootloader/src/metadata.c",
     "bootloader/src/sha256.c",
+    "bootloader/src/signing_policy.c",
     "bootloader/src/storage.c",
     "bootloader/src/storage_mock.c",
 ]
@@ -64,6 +65,7 @@ def build_device(out_dir: Path) -> Optional[Path]:
     out = out_dir / "lcrp_pipe_device"
     subprocess.run([compiler, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
                     "-DLAUNCHCORE_RECOVERY_LCRP=1", "-DLAUNCHCORE_STORAGE_MOCK_FALLBACK",
+                    "-DLAUNCHCORE_SIGNING=0",
                     "-I", str(ROOT / "bootloader" / "include"),
                     *[str(ROOT / source) for source in DEVICE_SOURCES], "-o", str(out)],
                    check=True)

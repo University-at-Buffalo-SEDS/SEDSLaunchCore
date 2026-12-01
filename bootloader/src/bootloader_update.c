@@ -2,6 +2,7 @@
 #include "launchcore/image.h"
 #include "launchcore/metadata.h"
 #include "launchcore/platform.h"
+#include "launchcore/signing.h"
 #include "launchcore/storage.h"
 #include "launchcore/update_status.h"
 #include <stddef.h>
@@ -45,7 +46,6 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_validate_mani
     }
     if (manifest->size < sizeof(*manifest) ||
         manifest->bootloader_image_size == 0u ||
-        manifest->bootloader_signature_size == 0u ||
         manifest->bootloader_signature_size > LAUNCHCORE_BOOTLOADER_SIGNATURE_MAX_SIZE) {
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_SIZE;
     }
@@ -91,7 +91,9 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_verify_staged
     if (!hashed || memcmp(hash, manifest->bootloader_sha256, sizeof(hash)) != 0) {
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_BOOTLOADER_HASH;
     }
-    if (!platform_verify_bootloader_signature(hash, manifest->bootloader_signature, manifest->bootloader_signature_size)) {
+    if (!launchcore_bootloader_authenticate(hash, manifest->required_new_bootloader_version,
+            manifest->bootloader_image_size, manifest->bootloader_signature,
+            manifest->bootloader_signature_size)) {
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_SIGNATURE;
     }
     return LAUNCHCORE_BOOTLOADER_UPDATE_OK;
@@ -146,14 +148,6 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_continue_app_
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_METADATA;
     }
     return LAUNCHCORE_BOOTLOADER_UPDATE_OK;
-}
-
-__attribute__((weak)) bool platform_verify_bootloader_signature(const uint8_t hash[32], const uint8_t *signature, uint32_t signature_len)
-{
-    (void)hash;
-    (void)signature;
-    (void)signature_len;
-    return false;
 }
 
 __attribute__((weak)) bool platform_flash_bootloader_image(uint32_t source_addr, uint32_t image_size)

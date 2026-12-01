@@ -33,9 +33,10 @@ bool launchcore_bundle_header_is_valid(const launchcore_bundle_header_t *header,
     }
     if ((header->bootloader_size != 0u && launchcore_sha256_digest_is_blank(header->bootloader_sha256)) ||
         (header->app_size != 0u && launchcore_sha256_digest_is_blank(header->app_sha256))) return false;
+    /* signature size 0 is an unsigned (no-sign) bundle; whether it is
+     * acceptable is launchcore_bootloader_authenticate()'s decision. */
     return header->bootloader_size == 0u ||
-        (header->bootloader_signature_size > 0u &&
-         header->bootloader_signature_size <= LAUNCHCORE_BOOTLOADER_SIGNATURE_MAX_SIZE);
+        header->bootloader_signature_size <= LAUNCHCORE_BOOTLOADER_SIGNATURE_MAX_SIZE;
 }
 
 static void reject_bundle(launchcore_metadata_t *md, launchcore_update_reason_t reason)

@@ -28,22 +28,34 @@ else()
   message(FATAL_ERROR "LAUNCHCORE_SHA256_BACKEND must be software or stm32_hal (got '${LAUNCHCORE_SHA256_BACKEND}')")
 endif()
 
-# Bootloader self-update signature check. none keeps
-# platform_verify_bootloader_signature as the board defines it (fail-closed
-# templates/weak default). hmac_sha256 links bootloader_signature_hmac.c and a
-# key generated from LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE (keep it outside
-# the repository; create it with tools/sign_bootloader.py keygen).
-set(LAUNCHCORE_BOOTLOADER_SIGNATURE "none" CACHE STRING "Bootloader update signature: none or hmac_sha256")
-set_property(CACHE LAUNCHCORE_BOOTLOADER_SIGNATURE PROPERTY STRINGS none hmac_sha256)
-set(LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE "" CACHE FILEPATH "64-hex-digit key file for LAUNCHCORE_BOOTLOADER_SIGNATURE=hmac_sha256")
-if(NOT LAUNCHCORE_BOOTLOADER_SIGNATURE MATCHES "^(none|hmac_sha256)$")
-  message(FATAL_ERROR "LAUNCHCORE_BOOTLOADER_SIGNATURE must be none or hmac_sha256 (got '${LAUNCHCORE_BOOTLOADER_SIGNATURE}')")
+# Signatures (docs/security_model.md). ON (default): the bootloader accepts
+# only images, bundles and provisioning records signed by one of
+# LAUNCHCORE_SIGNING_PUBLIC_KEYS (.pub files from tools/launchcore_keys.py
+# public). OFF: a no-sign bench bootloader that accepts only unsigned ones.
+# Host builds without keys trust the RFC 8032 test key (never on hardware).
+option(LAUNCHCORE_SIGNING "Build a signing (Ed25519) bootloader; OFF builds a no-sign bench bootloader" ON)
+set(LAUNCHCORE_SIGNING_PUBLIC_KEYS "" CACHE STRING
+    "Ed25519 public key files (.pub) the bootloader trusts, newest first (semicolon separated)")
+option(LAUNCHCORE_ALLOW_TEST_SIGNING_KEY
+  "Let LAUNCHCORE_SIGNING_PUBLIC_KEYS name the public RFC 8032 test key (size checks only, never hardware)" OFF)
+set(_launchcore_signing_keys ${LAUNCHCORE_SIGNING_PUBLIC_KEYS})
+set(_launchcore_allow_test_key "")
+if(LAUNCHCORE_ALLOW_TEST_SIGNING_KEY)
+  set(_launchcore_allow_test_key ALLOW_TEST_KEY)
 endif()
-if(LAUNCHCORE_BOOTLOADER_SIGNATURE STREQUAL "hmac_sha256" AND NOT LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE)
-  message(FATAL_ERROR "LAUNCHCORE_BOOTLOADER_SIGNATURE=hmac_sha256 requires LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE")
+if(LAUNCHCORE_SIGNING AND NOT _launchcore_signing_keys)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    message(FATAL_ERROR "LAUNCHCORE_SIGNING=ON needs LAUNCHCORE_SIGNING_PUBLIC_KEYS "
+                        "(tools/launchcore_keys.py public), or -DLAUNCHCORE_SIGNING=OFF for a no-sign bench build")
+  endif()
+  set(_launchcore_signing_keys "${LAUNCHCORE_TEST_PUBLIC_KEY_FILE}")
+  set(_launchcore_allow_test_key ALLOW_TEST_KEY)
+endif()
+if(NOT LAUNCHCORE_SIGNING)
+  launchcore_report_no_sign("launchcore_bootloader.elf (${LAUNCHCORE_BOARD})")
 endif()
 
-add_library(launchcore_core
+set(LAUNCHCORE_CORE_SOURCES
   bootloader/src/app_install.c
   bootloader/src/boot_info.c
   bootloader/src/boot_select.c
@@ -56,24 +68,38 @@ add_library(launchcore_core
   bootloader/src/persist.c
   bootloader/src/recovery.c
   bootloader/src/recovery_install.c
-  bootloader/src/hmac_sha256.c
+  bootloader/src/signing_policy.c
   ${_launchcore_sha256_source}
   bootloader/src/storage.c
 )
-target_include_directories(launchcore_core PUBLIC bootloader/include)
-if(LAUNCHCORE_SHA256_BACKEND STREQUAL "stm32_hal")
-  target_include_directories(launchcore_core PUBLIC ${LAUNCHCORE_STM32_HAL_INCLUDE_DIRS})
-  target_compile_definitions(launchcore_core PUBLIC ${LAUNCHCORE_STM32_HAL_DEFINITIONS})
-endif()
-# Host builds keep the RAM mock as the default storage driver for tests and
-# examples. Firmware builds never link it: a board registers its own driver,
-# and unregistered storage fails with LAUNCHCORE_STORAGE_ERR_INIT.
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
-  target_sources(launchcore_core PRIVATE bootloader/src/storage_mock.c)
-  target_compile_definitions(launchcore_core PRIVATE LAUNCHCORE_STORAGE_MOCK_FALLBACK)
-endif()
 
-add_library(launchcore_update_lib
+# launchcore_core: the no-sign build of the core, used by the application
+# library and the unit tests of everything signature-independent.
+# launchcore_core_signed: the same sources with LAUNCHCORE_SIGNING=1 and the
+# Ed25519 verifier; the program linking it supplies
+# launchcore_signing_public_keys() (generated for the bootloader, a test
+# table in the signature tests).
+foreach(_launchcore_variant core core_signed)
+  add_library(launchcore_${_launchcore_variant} ${LAUNCHCORE_CORE_SOURCES})
+  target_include_directories(launchcore_${_launchcore_variant} PUBLIC bootloader/include)
+  if(LAUNCHCORE_SHA256_BACKEND STREQUAL "stm32_hal")
+    target_include_directories(launchcore_${_launchcore_variant} PUBLIC ${LAUNCHCORE_STM32_HAL_INCLUDE_DIRS})
+    target_compile_definitions(launchcore_${_launchcore_variant} PUBLIC ${LAUNCHCORE_STM32_HAL_DEFINITIONS})
+  endif()
+  # Host builds keep the RAM mock as the default storage driver for tests and
+  # examples. Firmware builds never link it: a board registers its own driver,
+  # and unregistered storage fails with LAUNCHCORE_STORAGE_ERR_INIT.
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    target_sources(launchcore_${_launchcore_variant} PRIVATE bootloader/src/storage_mock.c)
+    target_compile_definitions(launchcore_${_launchcore_variant} PRIVATE LAUNCHCORE_STORAGE_MOCK_FALLBACK)
+  endif()
+endforeach()
+target_compile_definitions(launchcore_core PUBLIC LAUNCHCORE_SIGNING=0)
+target_sources(launchcore_core_signed PRIVATE ${LAUNCHCORE_ED25519_SOURCES})
+target_include_directories(launchcore_core_signed PUBLIC "${LAUNCHCORE_MONOCYPHER_INCLUDE_DIR}")
+target_compile_definitions(launchcore_core_signed PUBLIC LAUNCHCORE_SIGNING=1)
+
+set(LAUNCHCORE_UPDATE_LIB_SOURCES
   update_lib/src/boot_info_read.c
   update_lib/src/update_begin.c
   update_lib/src/update_write.c
@@ -84,8 +110,15 @@ add_library(launchcore_update_lib
   update_lib/src/bundle_update.c
   update_lib/src/delta_update.c
 )
+add_library(launchcore_update_lib ${LAUNCHCORE_UPDATE_LIB_SOURCES})
 target_include_directories(launchcore_update_lib PUBLIC update_lib/include bootloader/include)
 target_link_libraries(launchcore_update_lib PUBLIC launchcore_core)
+
+# The application library built for a signing bootloader (tests only here;
+# boards compile update_lib with their own LAUNCHCORE_SIGNING).
+add_library(launchcore_update_lib_signed ${LAUNCHCORE_UPDATE_LIB_SOURCES})
+target_include_directories(launchcore_update_lib_signed PUBLIC update_lib/include bootloader/include)
+target_link_libraries(launchcore_update_lib_signed PUBLIC launchcore_core_signed)
 
 set(LAUNCHCORE_BOARD_PORT_DIR bootloader/boards/${LAUNCHCORE_BOARD})
 set(LAUNCHCORE_BSP_TEMPLATE_DIR bootloader/bsp/templates/${LAUNCHCORE_BOARD})
@@ -140,12 +173,13 @@ target_include_directories(launchcore_bootloader.elf PRIVATE
   ${LAUNCHCORE_BOARD_INCLUDE_DIRS}
 )
 target_compile_definitions(launchcore_bootloader.elf PRIVATE ${LAUNCHCORE_BOARD_DEFINITIONS})
-target_link_libraries(launchcore_bootloader.elf PRIVATE launchcore_core)
-if(LAUNCHCORE_BOOTLOADER_SIGNATURE STREQUAL "hmac_sha256")
-  target_sources(launchcore_bootloader.elf PRIVATE ${LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC_SOURCE})
-  target_compile_definitions(launchcore_bootloader.elf PRIVATE LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1)
-  launchcore_add_bootloader_signing_key(TARGET launchcore_bootloader.elf
-    KEY_FILE "${LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE}")
+if(LAUNCHCORE_SIGNING)
+  target_link_libraries(launchcore_bootloader.elf PRIVATE launchcore_core_signed)
+  target_compile_definitions(launchcore_bootloader.elf PRIVATE LAUNCHCORE_SIGNING=1)
+  launchcore_add_signing_public_keys(TARGET launchcore_bootloader.elf
+    KEYS ${_launchcore_signing_keys} ${_launchcore_allow_test_key})
+else()
+  target_link_libraries(launchcore_bootloader.elf PRIVATE launchcore_core)
 endif()
 
 add_executable(example_app_external_xip.elf examples/app_external_xip/src/main.c)
@@ -159,7 +193,9 @@ target_link_libraries(example_app_internal_slot.elf PRIVATE launchcore_update_li
 if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
   foreach(arm_target
       launchcore_core
+      launchcore_core_signed
       launchcore_update_lib
+      launchcore_update_lib_signed
       launchcore_bootloader.elf
       example_app_external_xip.elf
       example_app_internal_slot.elf)
@@ -208,9 +244,10 @@ if(BUILD_TESTING)
     bootloader/src/app_install.c bootloader/src/boot_select.c bootloader/src/bootloader_update.c
     bootloader/src/bundle.c bootloader/src/delta.c bootloader/src/crc32.c
     bootloader/src/image_validate.c bootloader/src/metadata.c bootloader/src/persist.c
-    bootloader/src/recovery.c bootloader/src/recovery_install.c bootloader/src/sha256.c)
+    bootloader/src/recovery.c bootloader/src/recovery_install.c bootloader/src/sha256.c
+    bootloader/src/signing_policy.c)
   target_include_directories(test_legacy_storage_dispatch PRIVATE bootloader/include)
-  target_compile_definitions(test_legacy_storage_dispatch PRIVATE LEGACY_DISPATCH)
+  target_compile_definitions(test_legacy_storage_dispatch PRIVATE LEGACY_DISPATCH LAUNCHCORE_SIGNING=0)
   add_test(NAME legacy_storage_dispatch COMMAND test_legacy_storage_dispatch)
 
   add_executable(test_streamed_bootloader_update tests/unit/test_streamed_bootloader_update.c)
@@ -316,11 +353,12 @@ if(BUILD_TESTING)
   add_executable(test_sha256_context_release tests/unit/test_sha256_context_release.c
     bootloader/src/bootloader_update.c bootloader/src/image_validate.c bootloader/src/metadata.c
     bootloader/src/crc32.c bootloader/src/storage.c bootloader/src/storage_mock.c
-    bootloader/src/sha256_stm32_hal.c
+    bootloader/src/sha256_stm32_hal.c bootloader/src/signing_policy.c
     ${_launchcore_fake_hal}/fake_stm32_hal.c ${_launchcore_fake_hal}/fake_sw_sha256.c)
   target_include_directories(test_sha256_context_release PRIVATE bootloader/include ${_launchcore_fake_hal})
   target_compile_definitions(test_sha256_context_release PRIVATE
-    LAUNCHCORE_STM32_HAL_HEADER="fake_stm32_hal.h" FAKE_HAL_NEW_API=0 LAUNCHCORE_STORAGE_MOCK_FALLBACK)
+    LAUNCHCORE_STM32_HAL_HEADER="fake_stm32_hal.h" FAKE_HAL_NEW_API=0 LAUNCHCORE_STORAGE_MOCK_FALLBACK
+    LAUNCHCORE_SIGNING=0)
   add_test(NAME sha256_context_release COMMAND test_sha256_context_release)
 
   # Every validation path honours a failing SHA-256 backend and refuses
@@ -328,37 +366,30 @@ if(BUILD_TESTING)
   # backend, so the core sources are listed without sha256.c.
   add_executable(test_sha256_fail_closed tests/unit/test_sha256_fail_closed.c
     bootloader/src/app_install.c bootloader/src/boot_select.c bootloader/src/bootloader_update.c
-    bootloader/src/bundle.c bootloader/src/delta.c bootloader/src/crc32.c bootloader/src/hmac_sha256.c
+    bootloader/src/bundle.c bootloader/src/delta.c bootloader/src/crc32.c bootloader/src/signing_policy.c
     bootloader/src/image_validate.c bootloader/src/metadata.c bootloader/src/recovery_install.c
     bootloader/src/storage.c bootloader/src/storage_mock.c
     update_lib/src/update_begin.c update_lib/src/update_write.c update_lib/src/update_finish.c
     update_lib/src/update_abort.c update_lib/src/bundle_update.c)
   target_include_directories(test_sha256_fail_closed PRIVATE bootloader/include update_lib/include)
-  target_compile_definitions(test_sha256_fail_closed PRIVATE LAUNCHCORE_STORAGE_MOCK_FALLBACK)
+  target_compile_definitions(test_sha256_fail_closed PRIVATE LAUNCHCORE_STORAGE_MOCK_FALLBACK LAUNCHCORE_SIGNING=0)
   add_test(NAME sha256_fail_closed COMMAND test_sha256_fail_closed)
 
-  add_executable(test_hmac_sha256 tests/unit/test_hmac_sha256.c)
-  target_link_libraries(test_hmac_sha256 PRIVATE launchcore_core)
-  add_test(NAME hmac_sha256 COMMAND test_hmac_sha256)
+  # Ed25519 (RFC 8032 vectors) and the signing policy on every install and
+  # boot path, against launchcore_core_signed with a test key table.
+  add_executable(test_ed25519 tests/unit/test_ed25519.c)
+  target_link_libraries(test_ed25519 PRIVATE launchcore_core_signed)
+  add_test(NAME ed25519 COMMAND test_ed25519)
 
-  # bootloader_signature_hmac.c enabled (accepts a valid HMAC only) and at its
-  # default (fail-closed even for a valid HMAC).
-  foreach(_variant enabled default)
-    set(_target test_bootloader_signature_hmac_${_variant})
-    add_executable(${_target} tests/unit/test_bootloader_signature_hmac.c
-      ${LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC_SOURCE})
-    target_link_libraries(${_target} PRIVATE launchcore_core)
-    if(_variant STREQUAL "enabled")
-      target_compile_definitions(${_target} PRIVATE LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1)
-    endif()
-    add_test(NAME bootloader_signature_hmac_${_variant} COMMAND ${_target})
-  endforeach()
+  add_executable(test_signing tests/unit/test_signing.c tests/fixtures/bootloader_main.c)
+  target_link_libraries(test_signing PRIVATE launchcore_update_lib_signed)
+  add_test(NAME signing COMMAND test_signing)
 
-  add_executable(hmac_verify_cli tests/fixtures/hmac_verify_cli.c)
-  target_link_libraries(hmac_verify_cli PRIVATE launchcore_core)
-  add_test(NAME sign_bootloader_crosscheck
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host/test_sign_bootloader.py"
-            "$<TARGET_FILE:hmac_verify_cli>")
+  # The no-sign policy: unsigned accepted, signed refused everywhere.
+  add_executable(test_signing_nosign tests/unit/test_signing_nosign.c)
+  target_link_libraries(test_signing_nosign PRIVATE launchcore_update_lib)
+  add_test(NAME signing_nosign COMMAND test_signing_nosign)
+
   # Writer and reader compiled into the test, with the board hook enabled.
   add_executable(test_boot_info tests/unit/test_boot_info.c
     bootloader/src/boot_info.c update_lib/src/boot_info_read.c)
@@ -403,7 +434,7 @@ if(BUILD_TESTING)
       test_single_slot_install test_delta_update test_storage_route test_storage_lazy_erase
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
-      test_hmac_sha256 test_bootloader_signature_hmac_enabled test_bootloader_signature_hmac_default
+      test_ed25519 test_signing test_signing_nosign
       test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word
       test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)

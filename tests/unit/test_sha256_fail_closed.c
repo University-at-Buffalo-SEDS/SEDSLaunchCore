@@ -12,7 +12,6 @@
 #include "launchcore/bootloader_update.h"
 #include "launchcore/bundle.h"
 #include "launchcore/delta.h"
-#include "launchcore/hmac_sha256.h"
 #include "launchcore/image.h"
 #include "launchcore/metadata.h"
 #include "launchcore/platform.h"
@@ -56,12 +55,6 @@ bool launchcore_sha256(const void *data, size_t len, uint8_t out[32])
 }
 
 /* ---- platform hooks referenced by the core -------------------------------- */
-bool platform_verify_bootloader_signature(const uint8_t hash[32], const uint8_t *signature, uint32_t signature_len)
-{
-    (void)hash;
-    (void)signature;
-    return signature_len == 1u;
-}
 bool platform_flash_bootloader_image(uint32_t source_addr, uint32_t image_size)
 {
     (void)source_addr;
@@ -200,7 +193,7 @@ static bool bundle_path(mode_t_ m, bool with_bootloader)
         b.bootloader_version = 1u; /* not newer: validated, then reported */
         b.bootloader_crc32 = launchcore_crc32(bootloader_blob, sizeof(bootloader_blob));
         if (!blank_decl) assert(sw_sha256(bootloader_blob, sizeof(bootloader_blob), b.bootloader_sha256));
-        b.bootloader_signature_size = 1u;
+        b.bootloader_signature_size = 0u;
         b.total_size = sizeof(b) + sizeof(bootloader_blob);
     } else {
         b.app_offset = sizeof(b);
@@ -245,7 +238,7 @@ static bool staged_bootloader_path(mode_t_ m)
     if (!(m == MODE_BLANK_HASH || m == MODE_BLANK_HASH_AND_ERROR)) {
         assert(sw_sha256(bootloader_blob, sizeof(bootloader_blob), mf.bootloader_sha256));
     }
-    mf.bootloader_signature_size = 1u;
+    mf.bootloader_signature_size = 0u;
     mf.manifest_crc32 = launchcore_bootloader_update_manifest_crc(&mf);
     set_mode(m, &blank);
     launchcore_bootloader_update_status_t st = launchcore_bootloader_update_verify_staged(&mf);
@@ -279,26 +272,6 @@ static void test_delta_header_blank_hashes(void)
     assert(!launchcore_delta_header_is_valid(&d, 0x10000u));
 }
 
-static void test_hmac_fails_closed(void)
-{
-    static const uint8_t key[32] = {
-        /* TEST ONLY */ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
-        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
-    uint8_t hash[32];
-    uint8_t sig[32];
-    assert(launchcore_sha256("image", 5u, hash));
-    assert(launchcore_hmac_sha256(key, sizeof(key), hash, sizeof(hash), sig));
-    assert(launchcore_verify_bootloader_signature_hmac(hash, sig, sizeof(sig), key, sizeof(key)));
-    sha_fail = true;
-    uint8_t failed[32];
-    assert(!launchcore_hmac_sha256(key, sizeof(key), hash, sizeof(hash), failed));
-    assert(launchcore_sha256_digest_is_blank(failed));
-    assert(!launchcore_verify_bootloader_signature_hmac(hash, sig, sizeof(sig), key, sizeof(key)));
-    sha_fail = false;
-    uint8_t blank[32] = {0};
-    assert(launchcore_hmac_sha256(key, sizeof(key), blank, sizeof(blank), sig));
-    assert(!launchcore_verify_bootloader_signature_hmac(blank, sig, sizeof(sig), key, sizeof(key)));
-}
 
 int main(void)
 {
@@ -335,6 +308,5 @@ int main(void)
     assert(sha_finals == before);
 
     test_delta_header_blank_hashes();
-    test_hmac_fails_closed();
     return 0;
 }

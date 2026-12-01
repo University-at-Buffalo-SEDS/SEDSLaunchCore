@@ -1,6 +1,7 @@
 #include "launchcore/image.h"
 #include "launchcore/metadata.h"
 #include "launchcore/recovery.h"
+#include "launchcore/signing.h"
 #include "launchcore/storage.h"
 #include "launchcore/update_status.h"
 #include <stdbool.h>
@@ -89,6 +90,12 @@ launchcore_recovery_status_t launchcore_recovery_install_finish(void)
         launchcore_update_reason_t reason = image_status == LAUNCHCORE_IMAGE_ERR_IMAGE_CRC ?
             LAUNCHCORE_UPDATE_REASON_CRC32 : LAUNCHCORE_UPDATE_REASON_SHA256;
         return fail_install(reason, LAUNCHCORE_RECOVERY_ERR_BAD_IMAGE);
+    }
+    image_status = launchcore_image_authenticate(&header);
+    if (image_status != LAUNCHCORE_IMAGE_OK) {
+        launchcore_update_reason_t reason = image_status == LAUNCHCORE_IMAGE_ERR_UNSIGNED ?
+            LAUNCHCORE_UPDATE_REASON_UNSIGNED : LAUNCHCORE_UPDATE_REASON_SIGNATURE;
+        return fail_install(reason, LAUNCHCORE_RECOVERY_ERR_SIGNATURE);
     }
     launchcore_metadata_t md;
     (void)launchcore_metadata_read_latest(&md);

@@ -30,12 +30,6 @@ void launchcore_sha256_unlock(void)
 }
 
 void platform_system_reset(void) {}
-bool platform_verify_bootloader_signature(const uint8_t hash[32], const uint8_t *signature, uint32_t signature_len)
-{
-    (void)hash;
-    (void)signature;
-    return signature_len == 1u;
-}
 
 static int reads_before_failure = -1; /* -1: never fail */
 static launchcore_storage_status_t failing_read(uint32_t addr, void *data, uint32_t len)
@@ -74,7 +68,7 @@ int main(void)
     m.bootloader_crc32 = launchcore_crc32(image, SIZE);
     launchcore_sha256(image, SIZE, m.bootloader_sha256);
     digests++;
-    m.bootloader_signature_size = 1u;
+    m.bootloader_signature_size = 0u;
     m.manifest_crc32 = launchcore_bootloader_update_manifest_crc(&m);
     assert(launchcore_bootloader_update_verify_staged(&m) == LAUNCHCORE_BOOTLOADER_UPDATE_OK);
     expect_released(++digests);

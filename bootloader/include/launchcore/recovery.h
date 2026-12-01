@@ -11,6 +11,12 @@ typedef enum {
     LAUNCHCORE_RECOVERY_ERR_BAD_STATE,
     LAUNCHCORE_RECOVERY_ERR_BAD_IMAGE,
     LAUNCHCORE_RECOVERY_ERR_NO_SPACE,
+    /* Signature missing, invalid, by an unknown key, or present on a no-sign
+     * bootloader (7). */
+    LAUNCHCORE_RECOVERY_ERR_SIGNATURE,
+    /* A provisioning record older than (or as old as, but different from) the
+     * stored one (8). */
+    LAUNCHCORE_RECOVERY_ERR_ROLLBACK,
 } launchcore_recovery_status_t;
 
 launchcore_recovery_status_t launchcore_recovery_handle_command(const char *command, char *response, size_t response_len);

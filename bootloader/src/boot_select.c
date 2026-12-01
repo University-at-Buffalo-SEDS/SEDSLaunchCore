@@ -1,6 +1,7 @@
 #include "launchcore/boot.h"
 #include "launchcore/metadata.h"
 #include "launchcore/platform.h"
+#include "launchcore/signing.h"
 #include "launchcore/storage.h"
 #include <stddef.h>
 #include <string.h>
@@ -46,6 +47,10 @@ static launchcore_update_reason_t image_failure_reason(launchcore_image_status_t
     if (status == LAUNCHCORE_IMAGE_ERR_IMAGE_CRC) return LAUNCHCORE_UPDATE_REASON_CRC32;
     if (status == LAUNCHCORE_IMAGE_ERR_IMAGE_HASH) return LAUNCHCORE_UPDATE_REASON_SHA256;
     if (status == LAUNCHCORE_IMAGE_ERR_STORAGE) return LAUNCHCORE_UPDATE_REASON_STORAGE;
+    if (status == LAUNCHCORE_IMAGE_ERR_UNSIGNED) return LAUNCHCORE_UPDATE_REASON_UNSIGNED;
+    if (status == LAUNCHCORE_IMAGE_ERR_SIGNATURE || status == LAUNCHCORE_IMAGE_ERR_SIGNING_MODE) {
+        return LAUNCHCORE_UPDATE_REASON_SIGNATURE;
+    }
     return LAUNCHCORE_UPDATE_REASON_HEADER;
 }
 
@@ -64,8 +69,12 @@ launchcore_update_reason_t launchcore_boot_check_slot(const launchcore_metadata_
         return LAUNCHCORE_UPDATE_REASON_SIZE;
     }
     if (header->slot_base_addr != base) return LAUNCHCORE_UPDATE_REASON_SLOT_MISMATCH;
-    if (!full) return LAUNCHCORE_UPDATE_REASON_NONE;
+    status = launchcore_image_check_signing_policy(header);
+    if (status != LAUNCHCORE_IMAGE_OK) return image_failure_reason(status);
+    if (!full && !LAUNCHCORE_VERIFY_AT_BOOT) return LAUNCHCORE_UPDATE_REASON_NONE;
     status = launchcore_image_validate_stored(header, base + header->header_size);
+    if (status != LAUNCHCORE_IMAGE_OK) return image_failure_reason(status);
+    status = launchcore_image_authenticate(header);
     if (status != LAUNCHCORE_IMAGE_OK) return image_failure_reason(status);
     const uint8_t *expected = slot == LAUNCHCORE_SLOT_A ? md->slot_a_hash : md->slot_b_hash;
     if (memcmp(expected, header->image_sha256, LAUNCHCORE_HASH_SHA256_SIZE) != 0) {

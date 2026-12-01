@@ -9,11 +9,6 @@
 #define BOOTLOADER_SIZE (LAUNCHCORE_VALIDATE_CHUNK_SIZE * 4u + 29u)
 #define STAGING_ADDRESS 0x00800000u
 
-bool platform_verify_bootloader_signature(const uint8_t hash[32], const uint8_t *signature, uint32_t signature_len)
-{
-    (void)hash;
-    return signature != NULL && signature_len == 1u && signature[0] == 0xA5u;
-}
 
 void platform_system_reset(void)
 {
@@ -39,8 +34,7 @@ int main(void)
     manifest.bootloader_image_size = sizeof(image);
     manifest.bootloader_crc32 = launchcore_crc32(image, sizeof(image));
     launchcore_sha256(image, sizeof(image), manifest.bootloader_sha256);
-    manifest.bootloader_signature[0] = 0xA5u;
-    manifest.bootloader_signature_size = 1u;
+    manifest.bootloader_signature_size = 0u; /* no-sign core: unsigned bundle */
     manifest.manifest_crc32 = launchcore_bootloader_update_manifest_crc(&manifest);
     assert(launchcore_bootloader_update_verify_staged(&manifest) == LAUNCHCORE_BOOTLOADER_UPDATE_OK);
 

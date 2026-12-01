@@ -24,18 +24,6 @@ bool platform_validate_app_vector(uint32_t vector_table_addr, uint32_t stack_poi
     return vector_ok && stack_ok && reset_ok;
 }
 
-/* Fail closed until the port verifies signatures. For HMAC-SHA256, build
- * bootloader_signature_hmac.c with LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1. */
-#if !LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC
-bool platform_verify_bootloader_signature(const uint8_t hash[32], const uint8_t *signature, uint32_t signature_len)
-{
-    (void)hash;
-    (void)signature;
-    (void)signature_len;
-    return false;
-}
-#endif
-
 bool platform_flash_bootloader_image(uint32_t source_addr, uint32_t image_size)
 {
     (void)source_addr;

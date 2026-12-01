@@ -27,6 +27,19 @@ static bool reject_pending(launchcore_metadata_t *md, launchcore_slot_id_t slot,
     return launchcore_metadata_commit(md) == LAUNCHCORE_METADATA_OK;
 }
 
+#if LAUNCHCORE_VERIFY_AT_BOOT
+static bool reject_slot(launchcore_metadata_t *md, launchcore_slot_id_t slot,
+    launchcore_update_reason_t reason)
+{
+    launchcore_metadata_set_slot_state(md, slot, LAUNCHCORE_SLOT_BAD);
+    md->update_kind = LAUNCHCORE_UPDATE_KIND_APPLICATION;
+    md->update_attempted = 1u;
+    md->update_result = LAUNCHCORE_UPDATE_RESULT_FAILED;
+    md->update_reason = (uint8_t)reason;
+    return launchcore_metadata_commit(md) == LAUNCHCORE_METADATA_OK;
+}
+#endif
+
 int main(void)
 {
     platform_early_init();
@@ -88,9 +101,19 @@ int main(void)
         launchcore_update_reason_t failure_reason = launchcore_boot_check_slot(&md, slot, pending, &header);
 
         if (failure_reason != LAUNCHCORE_UPDATE_REASON_NONE) {
-            if (!pending) break;
-            if (!reject_pending(&md, slot, failure_reason)) break;
-            continue;
+            if (pending) {
+                if (!reject_pending(&md, slot, failure_reason)) break;
+                continue;
+            }
+#if LAUNCHCORE_VERIFY_AT_BOOT
+            /* A confirmed image that no longer verifies (signature, hash,
+             * CRC, header) is never run: mark it bad and fall back to the
+             * other slot, or recovery. A storage error is not proof of a bad
+             * image, so it goes to recovery without touching the slot. */
+            if (failure_reason != LAUNCHCORE_UPDATE_REASON_STORAGE &&
+                reject_slot(&md, slot, failure_reason)) continue;
+#endif
+            break;
         }
         if (pending) {
             md.update_kind = LAUNCHCORE_UPDATE_KIND_APPLICATION;

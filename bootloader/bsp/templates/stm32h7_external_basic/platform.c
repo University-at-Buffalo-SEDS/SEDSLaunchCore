@@ -205,8 +205,8 @@ bool platform_recovery_requested(void)
 }
 
 /* ------------------------------------------------------------------ bootloader self-update */
-/* platform_verify_bootloader_signature() is left to the board (the core's
- * weak default refuses every bundle). */
+/* Bundle signatures are checked by the core (launchcore_bootloader_authenticate,
+ * Ed25519 with the keys built into this bootloader) before this runs. */
 
 bool platform_flash_bootloader_image(uint32_t source_addr, uint32_t image_size)
 {

@@ -8,13 +8,6 @@
 #include "launchcore/platform.h"
 /* Board platform hooks the full core references. */
 void platform_system_reset(void) {}
-bool platform_verify_bootloader_signature(const uint8_t hash[32], const uint8_t *signature, uint32_t signature_len)
-{
-    (void)hash;
-    (void)signature;
-    (void)signature_len;
-    return false;
-}
 bool platform_flash_bootloader_image(uint32_t source_addr, uint32_t image_size)
 {
     (void)source_addr;

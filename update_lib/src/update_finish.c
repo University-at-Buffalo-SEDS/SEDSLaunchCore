@@ -1,5 +1,6 @@
 #include "update_state.h"
 #include "launchcore/image.h"
+#include "launchcore/signing.h"
 #include "launchcore/storage.h"
 #include <string.h>
 
@@ -18,6 +19,10 @@ launchcore_status_t launchcore_update_finish(void)
      * single-slot install is copied to Slot A by the bootloader. */
     uint32_t exec_base = launchcore_slot_base(state->staged_install ? LAUNCHCORE_SLOT_A : state->slot);
     if (header.slot_base_addr != exec_base) return LAUNCHCORE_ERR_BAD_IMAGE;
+    /* Refuse early what the bootloader would refuse: an unsigned image for a
+     * signing bootloader, a signed one for a no-sign bootloader. The
+     * bootloader verifies the signature itself. */
+    if (launchcore_image_check_signing_policy(&header) != LAUNCHCORE_IMAGE_OK) return LAUNCHCORE_ERR_BAD_IMAGE;
     launchcore_image_status_t image_status = launchcore_image_validate_stored(&header, base + header.header_size);
     if (image_status == LAUNCHCORE_IMAGE_ERR_STORAGE) return LAUNCHCORE_ERR_FLASH;
     if (image_status != LAUNCHCORE_IMAGE_OK) return LAUNCHCORE_ERR_BAD_IMAGE;

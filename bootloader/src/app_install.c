@@ -1,5 +1,6 @@
 #include "launchcore/boot.h"
 #include "launchcore/image.h"
+#include "launchcore/signing.h"
 #include "launchcore/storage.h"
 #include "launchcore/update_status.h"
 #include <string.h>
@@ -10,6 +11,10 @@ static launchcore_update_reason_t validation_reason(launchcore_image_status_t st
     if (status == LAUNCHCORE_IMAGE_ERR_IMAGE_CRC) return LAUNCHCORE_UPDATE_REASON_CRC32;
     if (status == LAUNCHCORE_IMAGE_ERR_IMAGE_HASH) return LAUNCHCORE_UPDATE_REASON_SHA256;
     if (status == LAUNCHCORE_IMAGE_ERR_STORAGE) return LAUNCHCORE_UPDATE_REASON_STORAGE;
+    if (status == LAUNCHCORE_IMAGE_ERR_UNSIGNED) return LAUNCHCORE_UPDATE_REASON_UNSIGNED;
+    if (status == LAUNCHCORE_IMAGE_ERR_SIGNATURE || status == LAUNCHCORE_IMAGE_ERR_SIGNING_MODE) {
+        return LAUNCHCORE_UPDATE_REASON_SIGNATURE;
+    }
     return LAUNCHCORE_UPDATE_REASON_HEADER;
 }
 
@@ -52,6 +57,7 @@ launchcore_app_install_status_t launchcore_install_staged_application(launchcore
         return fail_install(md, LAUNCHCORE_UPDATE_REASON_STORAGE, true);
     }
     launchcore_image_status_t image_status = launchcore_image_validate_header(&header);
+    if (image_status == LAUNCHCORE_IMAGE_OK) image_status = launchcore_image_check_signing_policy(&header);
     if (image_status != LAUNCHCORE_IMAGE_OK) return fail_install(md, validation_reason(image_status), false);
     if (header.header_size > md->staged_app_size || header.image_size != md->staged_app_size - header.header_size ||
         md->staged_app_size > layout->app_staging_size || md->staged_app_size > target_size ||
@@ -61,6 +67,8 @@ launchcore_app_install_status_t launchcore_install_staged_application(launchcore
         return fail_install(md, LAUNCHCORE_UPDATE_REASON_SIZE, false);
     }
     image_status = launchcore_image_validate_stored(&header, staging_base + header.header_size);
+    /* Authenticate the staged copy before the target slot is erased. */
+    if (image_status == LAUNCHCORE_IMAGE_OK) image_status = launchcore_image_authenticate(&header);
     if (image_status != LAUNCHCORE_IMAGE_OK) return fail_install(md, validation_reason(image_status), false);
     if (memcmp(md->staged_app_hash, header.image_sha256, sizeof(md->staged_app_hash)) != 0) {
         return fail_install(md, LAUNCHCORE_UPDATE_REASON_METADATA_HASH, false);
@@ -88,7 +96,7 @@ launchcore_app_install_status_t launchcore_install_staged_application(launchcore
         return fail_install(md, LAUNCHCORE_UPDATE_REASON_STORAGE, true);
     }
     image_status = launchcore_image_validate_stored(&installed, target_base + installed.header_size);
-    if (image_status != LAUNCHCORE_IMAGE_OK ||
+    if (image_status != LAUNCHCORE_IMAGE_OK || memcmp(&installed, &header, sizeof(header)) != 0 ||
         memcmp(md->staged_app_hash, installed.image_sha256, sizeof(md->staged_app_hash)) != 0) {
         return fail_install(md, validation_reason(image_status), true);
     }

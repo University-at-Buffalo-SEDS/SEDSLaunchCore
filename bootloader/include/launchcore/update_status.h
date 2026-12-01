@@ -33,6 +33,10 @@ typedef enum {
     /* The image header's slot_base_addr names a different slot than the one
      * the image was written to or would boot from. */
     LAUNCHCORE_UPDATE_REASON_SLOT_MISMATCH,
+    /* A signing bootloader found an unsigned image (13). Bad signatures,
+     * unknown keys and signed images on a no-sign bootloader report
+     * LAUNCHCORE_UPDATE_REASON_SIGNATURE. */
+    LAUNCHCORE_UPDATE_REASON_UNSIGNED,
 } launchcore_update_reason_t;
 
 typedef struct {

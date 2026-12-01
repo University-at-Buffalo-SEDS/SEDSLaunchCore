@@ -23,11 +23,6 @@ static bool initialized;
 static unsigned int app_writes_before_failure;
 static unsigned int bootloader_flash_count;
 
-bool platform_verify_bootloader_signature(const uint8_t hash[32], const uint8_t *signature, uint32_t signature_len)
-{
-    (void)hash;
-    return signature_len == 1u && signature[0] == 0xA5u;
-}
 
 bool platform_flash_bootloader_image(uint32_t source_addr, uint32_t image_size)
 {
@@ -191,8 +186,7 @@ int main(void)
     bundle->bootloader_version = 2u;
     bundle->bootloader_crc32 = launchcore_crc32(bootloader_image, sizeof(bootloader_image));
     launchcore_sha256(bootloader_image, sizeof(bootloader_image), bundle->bootloader_sha256);
-    bundle->bootloader_signature[0] = 0xA5u;
-    bundle->bootloader_signature_size = 1u;
+    bundle->bootloader_signature_size = 0u; /* no-sign core: unsigned bundle */
     bundle->app_offset = app_offset;
     bundle->app_size = sizeof(header) + sizeof(payload);
     memcpy(bundle->app_sha256, header.image_sha256, sizeof(bundle->app_sha256));
@@ -234,8 +228,7 @@ int main(void)
     bundle->bootloader_version = 2u;
     bundle->bootloader_crc32 = launchcore_crc32(bootloader_image, sizeof(bootloader_image));
     launchcore_sha256(bootloader_image, sizeof(bootloader_image), bundle->bootloader_sha256);
-    bundle->bootloader_signature[0] = 0xA5u;
-    bundle->bootloader_signature_size = 1u;
+    bundle->bootloader_signature_size = 0u; /* no-sign core: unsigned bundle */
     memcpy(bundle_bytes + bootloader_offset, bootloader_image, sizeof(bootloader_image));
     bundle->header_crc32 = launchcore_bundle_header_crc(bundle);
     assert(launchcore_bundle_update_begin(bundle->total_size) == LAUNCHCORE_OK);

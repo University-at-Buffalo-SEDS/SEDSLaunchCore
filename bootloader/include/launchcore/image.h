@@ -23,9 +23,15 @@ typedef enum {
     LAUNCHCORE_IMAGE_FLAG_NONE = 0u,
     LAUNCHCORE_IMAGE_FLAG_XIP = 1u << 0,
     LAUNCHCORE_IMAGE_FLAG_COPY_RAM = 1u << 1,
+    /* The header carries an Ed25519 signature (signature[0..63]) by the key
+     * named in signature_key_id; see docs/security_model.md. */
     LAUNCHCORE_IMAGE_FLAG_SIGNED = 1u << 2,
     LAUNCHCORE_IMAGE_FLAG_BOOTLOADER = 1u << 3,
     LAUNCHCORE_IMAGE_FLAG_APPLICATION = 1u << 4,
+    /* Packaged with mkimage.py --no-sign for a no-sign (bench) bootloader.
+     * A label for tools and people: a signing bootloader refuses every image
+     * without LAUNCHCORE_IMAGE_FLAG_SIGNED, with or without this flag. */
+    LAUNCHCORE_IMAGE_FLAG_NOSIGN = 1u << 5,
 } launchcore_image_flags_t;
 
 typedef struct __attribute__((packed)) {
@@ -45,7 +51,8 @@ typedef struct __attribute__((packed)) {
     uint32_t load_addr;
     uint32_t entry_addr;
     uint32_t min_bootloader_version;
-    uint32_t reserved0;
+    /* launchcore_public_key_id() of the signing key; 0 when unsigned. */
+    uint32_t signature_key_id;
     uint32_t reserved1;
     uint8_t signature[LAUNCHCORE_SIGNATURE_MAX_SIZE];
     uint32_t header_crc32;
@@ -61,7 +68,17 @@ typedef enum {
     LAUNCHCORE_IMAGE_ERR_IMAGE_HASH,
     LAUNCHCORE_IMAGE_ERR_VECTOR,
     LAUNCHCORE_IMAGE_ERR_STORAGE,
+    /* A signing bootloader found no signature (LAUNCHCORE_IMAGE_FLAG_SIGNED clear). */
+    LAUNCHCORE_IMAGE_ERR_UNSIGNED,
+    /* Bad signature, unknown key id, or inconsistent signing flags. */
+    LAUNCHCORE_IMAGE_ERR_SIGNATURE,
+    /* A no-sign bootloader found a signed image (it only runs unsigned ones). */
+    LAUNCHCORE_IMAGE_ERR_SIGNING_MODE,
 } launchcore_image_status_t;
+
+/* Bytes of the header covered by its signature: everything before the
+ * signature field (offset 0..95). */
+#define LAUNCHCORE_IMAGE_SIGNED_HEADER_SIZE 96u
 
 uint32_t launchcore_crc32(const void *data, size_t len);
 uint32_t launchcore_crc32_update(uint32_t crc, const void *data, size_t len);
