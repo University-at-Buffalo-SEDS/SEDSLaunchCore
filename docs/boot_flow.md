@@ -38,10 +38,14 @@ new record that makes Slot A the **pending** image with `boot_attempts` 0
 (`launchcore_adopt_flashed_image()`, `update_result` PENDING). From there the
 ordinary trial applies: every start counts an attempt, the application's
 `launchcore_confirm_boot()` confirms it, and after `max_boot_attempts`
-unconfirmed starts the slot is marked bad. The hash of a rejected image stays
-in the record, so the same image is never adopted again (no boot loop);
-flashing a different image starts a new trial. If Slot A was the confirmed
-slot, it stops being the confirmed fallback (the old image is gone).
+unconfirmed starts the slot is marked bad with
+`LAUNCHCORE_METADATA_FLAG_SLOT_A_TRIAL_FAILED`: the record keeps that image's
+hash, so the same image is never adopted again (no boot loop), while flashing
+a different image starts a new trial. When the slot was marked bad for any
+other reason (an unsigned, foreign-key or corrupt image was flashed over a
+good one), re-flashing the image the record still names is adopted too, so a
+board without a recovery link comes back with an SWD flash. If Slot A was the
+confirmed slot, it stops being the confirmed fallback (the old image is gone).
 
 Adoption is skipped, and the earlier behaviour applies, when:
 

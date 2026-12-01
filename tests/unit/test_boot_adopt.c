@@ -359,6 +359,21 @@ static void expect_refused(const uint8_t *image, launchcore_update_reason_t reas
     assert(latest().pending_slot == LAUNCHCORE_SLOT_NONE);
 }
 
+/* After a refused image, re-flashing the previous good image (the one the
+ * record still names) brings the board back without a recovery link. */
+static void expect_refused_then_restored(const uint8_t *good, const uint8_t *bad,
+    launchcore_update_reason_t reason)
+{
+    expect_refused(bad, reason);
+    flash_slot_a(good);
+    assert(boot() == entry());
+#if LAUNCHCORE_VERIFY_AT_BOOT
+    assert_pending_trial(good, 1u); /* the slot was marked bad: a new trial */
+    assert(launchcore_confirm_boot() == LAUNCHCORE_OK);
+#endif
+    assert_confirmed(good);
+}
+
 static void test_bad_images_go_to_recovery(void)
 {
     uint8_t image[IMAGE_SIZE], bad[IMAGE_SIZE];
@@ -366,11 +381,11 @@ static void test_bad_images_go_to_recovery(void)
 #if LAUNCHCORE_SIGNING
     confirmed_board(image, 20);
     make_image(bad, a, 21, SIGN_NONE);
-    expect_refused(bad, LAUNCHCORE_UPDATE_REASON_UNSIGNED);
+    expect_refused_then_restored(image, bad, LAUNCHCORE_UPDATE_REASON_UNSIGNED);
 
     confirmed_board(image, 20);
     make_image(bad, a, 22, SIGN_FOREIGN);
-    expect_refused(bad, LAUNCHCORE_UPDATE_REASON_SIGNATURE);
+    expect_refused_then_restored(image, bad, LAUNCHCORE_UPDATE_REASON_SIGNATURE);
 
     /* Signed field changed after signing (CRC fixed up). */
     confirmed_board(image, 20);
@@ -383,7 +398,16 @@ static void test_bad_images_go_to_recovery(void)
     confirmed_board(image, 20);
     make_image(bad, a, 24, SIGN_TEAM);
     bad[HEADER_SIZE + 123u] ^= 0x10u;
-    expect_refused(bad, LAUNCHCORE_UPDATE_REASON_CRC32);
+    expect_refused_then_restored(image, bad, LAUNCHCORE_UPDATE_REASON_CRC32);
+#if LAUNCHCORE_VERIFY_AT_BOOT
+    /* A corrupt copy of the confirmed image itself (same header hash), then
+     * a good copy: the good copy gets a new trial. (Without verify-at-boot a
+     * confirmed slot's payload is not checked, as before.) */
+    confirmed_board(image, 20);
+    memcpy(bad, image, IMAGE_SIZE);
+    bad[HEADER_SIZE + 77u] ^= 0x01u;
+    expect_refused_then_restored(image, bad, LAUNCHCORE_UPDATE_REASON_CRC32);
+#endif
 
     /* Linked for the other slot. */
     confirmed_board(image, 20);
@@ -452,7 +476,8 @@ static void test_unconfirmed_trial_is_bounded(void)
     for (int i = 0; i < 3; ++i) assert(boot() == 0u);
     assert(latest().sequence == sequence); /* holds without rewriting metadata */
 
-    /* Reflashing the image the record already names does not revive it... */
+    assert(latest().flags & LAUNCHCORE_METADATA_FLAG_SLOT_A_TRIAL_FAILED);
+    /* Reflashing the image whose trial failed does not revive it... */
     flash_slot_a(next);
     assert(boot() == 0u);
     /* ...a different image is adopted. */
@@ -460,6 +485,7 @@ static void test_unconfirmed_trial_is_bounded(void)
     flash_slot_a(third);
     assert(boot() == entry());
     assert_pending_trial(third, 1u);
+    assert((latest().flags & LAUNCHCORE_METADATA_FLAG_SLOT_A_TRIAL_FAILED) == 0u);
     assert(launchcore_confirm_boot() == LAUNCHCORE_OK);
     assert_confirmed(third);
 }

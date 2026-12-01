@@ -133,8 +133,16 @@ launchcore_adopt_status_t launchcore_adopt_flashed_image(launchcore_metadata_t *
     launchcore_image_header_t header;
     if (launchcore_storage_driver()->read(launchcore_slot_base(slot), &header, sizeof(header)) !=
             LAUNCHCORE_STORAGE_OK ||
-        launchcore_image_validate_header(&header) != LAUNCHCORE_IMAGE_OK ||
-        memcmp(header.image_sha256, md->slot_a_hash, LAUNCHCORE_HASH_SHA256_SIZE) == 0) {
+        launchcore_image_validate_header(&header) != LAUNCHCORE_IMAGE_OK) {
+        return LAUNCHCORE_ADOPT_NONE;
+    }
+    /* The image the record names is adopted again only when the slot was
+     * rejected for something other than an unconfirmed trial (e.g. after an
+     * unsigned or corrupt image, re-flashing the previous good image); an
+     * image whose own trial failed never gets another one this way. */
+    if (memcmp(header.image_sha256, md->slot_a_hash, LAUNCHCORE_HASH_SHA256_SIZE) == 0 &&
+        (launchcore_metadata_slot_state(md, slot) != LAUNCHCORE_SLOT_BAD ||
+         (md->flags & LAUNCHCORE_METADATA_FLAG_TRIAL_FAILED(slot)) != 0u)) {
         return LAUNCHCORE_ADOPT_NONE; /* nothing new in the slot */
     }
     if (check_slot_image(slot, true, &header) != LAUNCHCORE_UPDATE_REASON_NONE ||
@@ -152,7 +160,7 @@ launchcore_adopt_status_t launchcore_adopt_flashed_image(launchcore_metadata_t *
     md->update_slot = LAUNCHCORE_SLOT_NONE;
     md->boot_attempts = 0u;
     /* A reverse delta describes the image that was replaced, not this one. */
-    md->flags &= ~LAUNCHCORE_METADATA_FLAG_DELTA_ROLLBACK_AVAILABLE;
+    md->flags &= ~(LAUNCHCORE_METADATA_FLAG_DELTA_ROLLBACK_AVAILABLE | LAUNCHCORE_METADATA_FLAG_TRIAL_FAILED(slot));
     md->update_kind = LAUNCHCORE_UPDATE_KIND_APPLICATION;
     md->update_attempted = 1u;
     md->update_result = LAUNCHCORE_UPDATE_RESULT_PENDING;

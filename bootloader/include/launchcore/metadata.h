@@ -14,6 +14,15 @@
 #define LAUNCHCORE_METADATA_FLAG_DELTA_ROLLBACK_PENDING (1u << 6)
 #define LAUNCHCORE_METADATA_FLAG_DELTA_APPLY_STARTED (1u << 7)
 #define LAUNCHCORE_METADATA_FLAG_DELTA_ROLLBACK_STARTED (1u << 8)
+/* Set when a slot is marked bad because its pending image used up its boot
+ * attempts without confirming; the bootloader then never adopts that same
+ * image again (launchcore_adopt_flashed_image). Cleared when the slot is
+ * marked bad for any other reason. */
+#define LAUNCHCORE_METADATA_FLAG_SLOT_A_TRIAL_FAILED (1u << 9)
+#define LAUNCHCORE_METADATA_FLAG_SLOT_B_TRIAL_FAILED (1u << 10)
+#define LAUNCHCORE_METADATA_FLAG_TRIAL_FAILED(slot) \
+    ((slot) == LAUNCHCORE_SLOT_A ? LAUNCHCORE_METADATA_FLAG_SLOT_A_TRIAL_FAILED : \
+     LAUNCHCORE_METADATA_FLAG_SLOT_B_TRIAL_FAILED)
 
 typedef enum {
     LAUNCHCORE_SLOT_A = 0,

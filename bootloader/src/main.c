@@ -18,6 +18,11 @@ static bool reject_pending(launchcore_metadata_t *md, launchcore_slot_id_t slot,
     launchcore_update_reason_t reason)
 {
     launchcore_metadata_set_slot_state(md, slot, LAUNCHCORE_SLOT_BAD);
+    if (reason == LAUNCHCORE_UPDATE_REASON_NOT_CONFIRMED) {
+        md->flags |= LAUNCHCORE_METADATA_FLAG_TRIAL_FAILED(slot);
+    } else {
+        md->flags &= ~LAUNCHCORE_METADATA_FLAG_TRIAL_FAILED(slot);
+    }
     md->pending_slot = LAUNCHCORE_SLOT_NONE;
     md->boot_attempts = 0u;
     md->update_kind = LAUNCHCORE_UPDATE_KIND_APPLICATION;
@@ -32,6 +37,7 @@ static bool reject_slot(launchcore_metadata_t *md, launchcore_slot_id_t slot,
     launchcore_update_reason_t reason)
 {
     launchcore_metadata_set_slot_state(md, slot, LAUNCHCORE_SLOT_BAD);
+    md->flags &= ~LAUNCHCORE_METADATA_FLAG_TRIAL_FAILED(slot);
     md->update_kind = LAUNCHCORE_UPDATE_KIND_APPLICATION;
     md->update_attempted = 1u;
     md->update_result = LAUNCHCORE_UPDATE_RESULT_FAILED;

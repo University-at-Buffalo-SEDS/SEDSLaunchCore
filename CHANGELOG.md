@@ -45,8 +45,9 @@ host tools move together; see [docs/migration.md](docs/migration.md).
   metadata record does not name (factory or SWD flash over an older record)
   becomes a pending trial instead of going to recovery; signature and
   integrity checks as at boot, bounded by `max_boot_attempts`, never
-  re-adopted after rejection, skipped for blank metadata and while an update
-  or recovery owns the slot. Weak policy hook `launchcore_adopt_image_allowed()`.
+  re-adopted after its trial failed (`LAUNCHCORE_METADATA_FLAG_SLOT_A/B_TRIAL_FAILED`),
+  skipped for blank metadata and while an update or recovery owns the slot.
+  Weak policy hook `launchcore_adopt_image_allowed()`.
 - `launchcore_recovery_hold()`: the bootloader never returns from `main()`;
   it feeds the watchdog and calls `platform_recovery_idle()` while in recovery.
 - `mkfactory.py --metadata1-base/--metadata-size`: the factory image covers
