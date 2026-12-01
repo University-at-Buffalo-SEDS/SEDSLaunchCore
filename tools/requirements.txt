@@ -6,3 +6,6 @@
 cryptography==50.0.2
 argon2-cffi==25.1.0
 pyserial==3.5
+# OS password store for remembered key-file passphrases (macOS Keychain, Windows
+# Credential Manager, Linux Secret Service); see tools/launchcore_keystore.py.
+keyring==25.7.0

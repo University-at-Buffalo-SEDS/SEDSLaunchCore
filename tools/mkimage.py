@@ -244,12 +244,15 @@ def main() -> None:
     signing_mode = parser.add_mutually_exclusive_group()
     signing_mode.add_argument("--sign-key", type=Path, metavar="KEYFILE",
                               help="sign the image with this encrypted key file (.lckey); asks for the "
-                                   "passphrase. Without it the image is left for launchcore_sign.py image")
+                                   "passphrase unless given or remembered in the OS password store. Without it the image is left for launchcore_sign.py image")
     signing_mode.add_argument("--no-sign", action="store_true",
                               help="label the image as unsigned on purpose, for a no-sign (bench) "
                                    "bootloader; signing bootloaders refuse it")
     parser.add_argument("--passphrase-fd", type=int, help="with --sign-key: read the passphrase from this fd")
     parser.add_argument("--passphrase-file", type=Path, help="with --sign-key: read the passphrase from this file")
+    parser.add_argument("--no-keyring", action="store_true",
+                        help="with --sign-key: do not use a passphrase stored in the OS password store "
+                             "(launchcore_keys.py remember; also LAUNCHCORE_NO_KEYRING=1)")
     args = parser.parse_args()
     if args.header_size is None:
         args.header_size = default_header_size(args.cpu)
@@ -295,8 +298,10 @@ def main() -> None:
             raise SystemExit(f"mkimage.py: {error}")
         import launchcore_keyfile as keyfile
         source = keyfile.PassphraseSource(fd=args.passphrase_fd, file=args.passphrase_file)
+        import launchcore_keystore as keystore
+        store = keystore.store_for(args.no_keyring)
         try:
-            with keyfile.open_keys(args.sign_key, source) as keys:
+            with keystore.open_keys(args.sign_key, source, store) as keys:
                 image = signing.sign_image(image, keys)
                 print(f"mkimage.py: signed {args.output.name} with key id 0x{keys.key_id:08x}")
         except (keyfile.KeyFileError, signing.SigningError) as error:

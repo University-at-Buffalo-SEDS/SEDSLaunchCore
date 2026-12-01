@@ -52,6 +52,16 @@ host tools move together; see [docs/migration.md](docs/migration.md).
   authenticated metadata, passphrase policy, TTY or fd/file/env passphrase
   input; `new`, `info`, `public`, `check-pub`, `rekey`, `add-secret`,
   `export-secret`.
+- OS password store for key-file passphrases (`tools/launchcore_keystore.py`,
+  `keyring` 25.7.0): `launchcore_keys.py remember/forget`, `info` shows
+  whether one is stored; every tool that needs the passphrase tries explicit
+  sources, then the store, then the prompt, and offers to save a typed
+  passphrase (`[y/N/never]`); `--no-keyring` / `LAUNCHCORE_NO_KEYRING=1`;
+  `keyrings.alt` file/registry backends are refused; `rekey` updates the entry.
+- `launchcore_keys.py new` writes `<name>.pub` next to the key file; `public`
+  defaults to that path (`--output -` prints), refuses an `--output` not
+  ending in `.pub`, and never replaces a `.pub` holding another key without
+  `--force`.
 - `tools/launchcore_sign.py` (sign images and bundles, verify against .pub
   files, build provisioning blobs); `mkimage.py --sign-key/--no-sign`;
   `mkbundle.py --sign-key/--no-sign`; `inspect_image.py` shows the signing

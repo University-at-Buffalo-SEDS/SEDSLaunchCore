@@ -1,8 +1,8 @@
 """Virtual environment bootstrap for LaunchCore's host tools (stdlib only).
 
 The key, signing and flash tools need third-party packages (`cryptography`,
-`argon2-cffi`, `pyserial`, pinned in tools/requirements.txt). Each tool calls
-ensure() first:
+`argon2-cffi`, `pyserial`, and `keyring` when they may use the OS password
+store; pinned in tools/requirements.txt). Each tool calls ensure() first:
 
   * when the packages it needs already import (for example a board's own
     build venv installed them), nothing happens;

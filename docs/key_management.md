@@ -73,15 +73,26 @@ On an offline or trusted machine:
 ```sh
 python3 tools/launchcore_keys.py new --key-file keys/seds-signing.lckey \
     --label "SEDS signing 2026-27" --secret e2e-sweet-v6
-python3 tools/launchcore_keys.py public --key-file keys/seds-signing.lckey --output keys/seds-signing.pub
 git add keys/seds-signing.lckey keys/seds-signing.pub
 ```
 
-`new` asks for the passphrase twice and never overwrites a file. `public`
-asks for the passphrase too: it exports a public key only after
+`new` asks for the passphrase twice, never overwrites a key file, and writes
+the public key next to it (`keys/seds-signing.pub`, same name with `.pub`);
+it refuses to start when that `.pub` already exists (`--force` replaces it).
+To export the public key again later:
+
+```sh
+python3 tools/launchcore_keys.py public --key-file keys/seds-signing.lckey          # -> keys/seds-signing.pub
+python3 tools/launchcore_keys.py public --key-file keys/seds-signing.lckey --output -   # print it
+```
+
+`public` asks for the passphrase too: it exports a public key only after
 authenticating the file, so an edited `.lckey` cannot slip an attacker's key
-into a bootloader. Record the key id and fingerprint (`info`) in the release
-notes.
+into a bootloader. An explicit `--output` must end in `.pub` (a typo such as
+`keys/seds-signing.p` is refused; `--force-name` overrides), and an existing
+`.pub` holding a different key is never replaced without `--force` (both
+fingerprints are printed). Record the key id and fingerprint (`info`) in the
+release notes.
 
 ### Build
 
@@ -115,6 +126,15 @@ python3 tools/launchcore_sign.py verify --pub keys/seds-signing.pub build/*.img 
   decrypted key (they ran signing on their own machine while it was
   compromised, or they are no longer trusted), rotate the key instead.
 
+Every tool that needs the passphrase looks for it in this order:
+
+1. an explicit source: `--passphrase-fd`, `--passphrase-file`, or the
+   `LAUNCHCORE_KEY_PASSPHRASE_FD` / `_FILE` / `LAUNCHCORE_KEY_PASSPHRASE`
+   environment variables (table below);
+2. the OS password store, if it holds an entry for this key (see below;
+   skipped with `--no-keyring` or `LAUNCHCORE_NO_KEYRING=1`);
+3. the terminal prompt.
+
 Scripted builds (CI, a build server) may give the passphrase without a
 terminal. In order of preference:
 
@@ -123,6 +143,71 @@ terminal. In order of preference:
 | `--passphrase-fd N` / `LAUNCHCORE_KEY_PASSPHRASE_FD` | best: a pipe from the secret store, never on disk or in the environment |
 | `--passphrase-file F` / `LAUNCHCORE_KEY_PASSPHRASE_FILE` (mode 600 enforced) | the file is a copy of the passphrase on disk; delete it after use |
 | `LAUNCHCORE_KEY_PASSPHRASE` | visible to every process of the user (`/proc/<pid>/environ`), inherited by children, easily logged; avoid |
+
+### Remembering the passphrase (OS password store)
+
+On a **personal** machine the passphrase can be kept in the operating
+system's password store, so it is typed once instead of on every signing run:
+
+```sh
+python3 tools/launchcore_keys.py remember --key-file keys/seds-signing.lckey   # asks once, checks it, saves it
+python3 tools/launchcore_keys.py info     --key-file keys/seds-signing.lckey   # "passphrase in OS password store: yes/no"
+python3 tools/launchcore_keys.py forget   --key-file keys/seds-signing.lckey   # removes it
+```
+
+The tools also offer it: when a passphrase typed at the prompt opens the key
+file (in `launchcore_keys.py`, `launchcore_sign.py`, `mkimage.py`/`mkbundle.py
+--sign-key`, `launchcore_flash.py`, and so `build.py flash`) and nothing is
+stored for that key yet, they ask `Save this passphrase in <store> so you
+don't have to type it again? [y/N/never]`. The default is no; `never` stops
+the question for that key (recorded, without any secret, in `keyring.json`
+in the LaunchCore config directory: `$XDG_CONFIG_HOME/launchcore` on Linux,
+`~/Library/Application Support/LaunchCore` on macOS, `%APPDATA%\LaunchCore` on
+Windows, or `$LAUNCHCORE_CONFIG_DIR`); `remember` still works afterwards and
+clears it. `new` asks the same right after creating a key. Nothing is asked
+without a terminal, with `--no-keyring`, or when there is no secure store.
+
+| Platform | Store | Notes |
+| --- | --- | --- |
+| macOS | login Keychain | may show "python wants to use your confidential information" (allow access) the first time, or after the Python binary changes |
+| Windows | Credential Manager (Windows Credentials) | |
+| Linux | Secret Service over D-Bus: GNOME Keyring, or KWallet's Secret Service interface | needs a desktop session with the collection unlocked (usually at login) |
+
+The entry is the **passphrase only** (never the decrypted key), under service
+`SEDSLaunchCore` and an account made of the key id and fingerprint, for
+example `0x1a2b3c4d SHA256:...`. Different key files never share an entry, and
+renaming or moving a key file keeps finding it. A passphrase is stored only
+after it has opened the key file, under the account of the authenticated key.
+
+What it protects against: the passphrase is not on disk in plaintext, not in
+shell history or environment variables, and other users of the machine cannot
+read it; the store is locked when you are logged out (and, depending on the
+platform, encrypted under your login password).
+
+What it does **not** protect against: **anyone or anything running as you in
+your unlocked login session** (malware, a script you run, someone at your
+unlocked laptop) can read the entry and sign firmware for every board. So:
+
+- remember the passphrase only on a personal machine you control, never on a
+  shared lab computer, a CI runner or a build server;
+- `forget` it (or delete the `SEDSLaunchCore` entry in Keychain Access,
+  Credential Manager or Seahorse / `secret-tool clear service SEDSLaunchCore
+  username "<account>"`) before lending, selling or retiring the machine, and
+  when you stop signing for the team;
+- a stolen *locked* laptop does not expose it beyond your login password.
+
+After `rekey`, the entry on that machine is updated if it exists (or the new
+passphrase is offered). Other machines that remembered the old passphrase say
+`the passphrase stored in ... does not open <file>`, ask for the passphrase,
+and offer to update their entry.
+
+Without a usable store (CI, SSH without a session bus, WSL, a locked or
+missing keychain, keyring's fail/null backends) the tools print one note and
+prompt as before. Backends that are not an OS store, everything from the
+`keyrings.alt` package (plaintext or self-encrypted files, the Windows
+registry), are **refused**, even when keyring is configured to use them. The
+`keyring` package is pinned in `tools/requirements.txt` and installed by the
+venv bootstrap when a tool may use the store.
 
 Decrypted keys exist only in the signing process's memory and are
 overwritten when it finishes (best effort in Python). No tool writes a
@@ -143,8 +228,8 @@ board repository gets the new `.lckey`/`.pub`, every bootloader is rebuilt.
 The running bootloader verifies against the keys built into **itself**, so a
 new key reaches a board inside a new bootloader:
 
-1. `launchcore_keys.py new --key-file keys/seds-signing-2027.lckey` and export its
-   `.pub`.
+1. `launchcore_keys.py new --key-file keys/seds-signing-2027.lckey` (it writes its
+   `.pub` next to it).
 2. Build the new bootloader with **both** keys during the changeover, newest
    first, and a higher `LAUNCHCORE_BOOTLOADER_VERSION`:
    `launchcore_enable_signing(TARGET bl KEYS keys/seds-signing-2027.pub keys/seds-signing.pub)`.
@@ -198,13 +283,18 @@ two people who know the passphrase.
 
 | Command | Does |
 | --- | --- |
-| `launchcore_keys.py new --key-file F [--secret NAME]...` | new signing key (and random 32-byte secrets) in a new encrypted file |
-| `launchcore_keys.py info --key-file F [--verify]` | label, KDF, key id, fingerprints; `--verify` authenticates with the passphrase |
-| `launchcore_keys.py public --key-file F --output X.pub` | export the public key (authenticated) |
+| `launchcore_keys.py new --key-file F [--secret NAME]... [--force]` | new signing key (and random 32-byte secrets) in a new encrypted file, plus `F`'s `.pub` next to it |
+| `launchcore_keys.py info --key-file F [--verify]` | label, KDF, key id, fingerprints, whether the OS store holds the passphrase (yes/no); `--verify` authenticates with the passphrase |
+| `launchcore_keys.py public --key-file F [--output X.pub \| -] [--force]` | export the public key (authenticated); default `F`'s `.pub` next to it |
+| `launchcore_keys.py remember --key-file F` | check the passphrase and save it in the OS password store |
+| `launchcore_keys.py forget --key-file F` | remove it from the OS password store |
 | `launchcore_keys.py check-pub --key-file F --pub X.pub` | does a committed `.pub` belong to this key file |
-| `launchcore_keys.py rekey --key-file F` | new passphrase, fresh salt and nonce (and optionally a new KDF cost) |
+| `launchcore_keys.py rekey --key-file F` | new passphrase, fresh salt and nonce (and optionally a new KDF cost); updates an OS store entry |
 | `launchcore_keys.py add-secret --key-file F --name N [--from-file hex]` | add a named secret |
 | `launchcore_keys.py export-secret --key-file F --name N --output P` | write one secret in plaintext (mode 600) for a host that needs it |
 | `launchcore_sign.py image/bundle --key-file F FILE...` | sign in place (or `--output`/`--suffix`) |
 | `launchcore_sign.py verify --pub X.pub FILE...` | check signatures, no passphrase |
 | `launchcore_sign.py provision --key-file F --sequence N --entry ...` | build a provisioning blob offline |
+
+Every command that reads the passphrase takes `--no-keyring` (or
+`LAUNCHCORE_NO_KEYRING=1`) to ignore the OS password store.

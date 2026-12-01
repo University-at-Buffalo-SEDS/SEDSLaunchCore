@@ -27,7 +27,10 @@ Boards describe themselves in a JSON profile (docs/flashing.md):
         --provision-entry e2e-key=secret:e2e
 
 --dry-run prints every programmer command and LCRP step without touching
-hardware. Stages can be run alone with --stage.
+hardware. Stages can be run alone with --stage. The key file's passphrase
+comes from --passphrase-fd/--passphrase-file or LAUNCHCORE_KEY_PASSPHRASE*,
+else from the OS password store after `launchcore_keys.py remember` (not with
+--no-keyring), else from the terminal.
 """
 
 from __future__ import annotations
@@ -222,6 +225,7 @@ class Options:
     key_file: Optional[Path] = None
     passphrase_fd: Optional[int] = None
     passphrase_file: Optional[Path] = None
+    no_keyring: bool = False
     provision_entries: list = field(default_factory=list)
     provision_sequence: Optional[int] = None
     bind_uid: bool = True
@@ -307,9 +311,10 @@ class Flasher:
                 keyfile._crypto()
             except Exception as error:  # KeyFileError or ImportError
                 raise FlashError(f"key file support unavailable: {error}") from error
+            import launchcore_keystore as keystore
             source = keyfile.PassphraseSource(fd=self.o.passphrase_fd, file=self.o.passphrase_file)
             try:
-                self._keys = keyfile.open_keys(self.o.key_file, source)
+                self._keys = keystore.open_keys(self.o.key_file, source, keystore.store_for(self.o.no_keyring))
             except keyfile.KeyFileError as error:
                 raise FlashError(str(error)) from error
         return self._keys
@@ -553,6 +558,9 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument("--key-file", type=Path, help="encrypted key file for signed provisioning")
     parser.add_argument("--passphrase-fd", type=int)
     parser.add_argument("--passphrase-file", type=Path)
+    parser.add_argument("--no-keyring", action="store_true",
+                        help="do not use a passphrase stored in the OS password store "
+                             "(launchcore_keys.py remember; also LAUNCHCORE_NO_KEYRING=1)")
     parser.add_argument("--provision-entry", action="append", default=[], metavar="TAG=KIND:VALUE",
                         help="provisioning entry (see launchcore_sign.py provision); repeatable")
     parser.add_argument("--provision-sequence", type=lambda t: int(t, 0),
@@ -575,7 +583,7 @@ def main(argv: Optional[list] = None) -> int:
             baud=args.baud or int(profile.recovery.get("baud", 115200)),
             wait=args.wait if args.wait is not None else float(profile.recovery.get("wait", 30)),
             manual_reset=args.manual_reset, erase_persist=args.erase_persist, key_file=args.key_file,
-            passphrase_fd=args.passphrase_fd, passphrase_file=args.passphrase_file,
+            passphrase_fd=args.passphrase_fd, passphrase_file=args.passphrase_file, no_keyring=args.no_keyring,
             provision_entries=args.provision_entry, provision_sequence=args.provision_sequence,
             bind_uid=not args.no_bind_uid, protect=args.protect, apply_protection=args.apply_protection,
             programmer=args.programmer_cli)
@@ -585,6 +593,10 @@ def main(argv: Optional[list] = None) -> int:
             # after stage 1 has run.
             from launchcore_venv import ensure, BootstrapError
             modules = ["serial"] + (["cryptography"] if args.key_file or profile.public_keys else [])
+            import launchcore_keystore as keystore
+            if (args.key_file and "provision" in options.stages and not keystore.disabled(args.no_keyring)
+                    and not keystore.has_explicit_passphrase(args.passphrase_fd, args.passphrase_file)):
+                modules.append("keyring")  # the passphrase may be in the OS password store
             try:
                 ensure(modules, __file__, argv)
             except BootstrapError as error:

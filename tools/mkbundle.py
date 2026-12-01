@@ -33,6 +33,9 @@ def main() -> None:
                            help="unsigned bootloader, accepted only by no-sign (bench) bootloaders")
     parser.add_argument("--passphrase-fd", type=int)
     parser.add_argument("--passphrase-file", type=Path)
+    parser.add_argument("--no-keyring", action="store_true",
+                        help="do not use a passphrase stored in the OS password store "
+                             "(launchcore_keys.py remember; also LAUNCHCORE_NO_KEYRING=1)")
     parser.add_argument("--app", type=Path, help="Packaged LaunchCore application image.")
     args = parser.parse_args()
     if args.bootloader is None and args.app is None:
@@ -93,8 +96,10 @@ def main() -> None:
         import launchcore_keyfile as keyfile
         import launchcore_signing as signing
         source = keyfile.PassphraseSource(fd=args.passphrase_fd, file=args.passphrase_file)
+        import launchcore_keystore as keystore
+        store = keystore.store_for(args.no_keyring)
         try:
-            with keyfile.open_keys(args.sign_key, source) as keys:
+            with keystore.open_keys(args.sign_key, source, store) as keys:
                 bundle = bytearray(signing.sign_bundle(bytes(bundle), keys))
                 print(f"mkbundle.py: signed the bootloader with key id 0x{keys.key_id:08x}")
         except (keyfile.KeyFileError, signing.SigningError) as error:

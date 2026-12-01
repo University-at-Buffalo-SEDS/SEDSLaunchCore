@@ -10,6 +10,11 @@ Ed25519 key in an encrypted key file, asking for the passphrase once.
 
 Files are signed in place unless --output (single input) or --suffix is given.
 The private key is decrypted in memory only and never written anywhere.
+The passphrase comes from --passphrase-fd/--passphrase-file or the
+LAUNCHCORE_KEY_PASSPHRASE* variables, else from the OS password store when
+`launchcore_keys.py remember` put it there (not with --no-keyring), else from
+the terminal; a passphrase typed there can be saved in the store when asked
+([y/N/never]).
 """
 
 from __future__ import annotations
@@ -40,8 +45,17 @@ def _outputs(args) -> list[tuple[Path, Path]]:
 
 
 def _keys(args, keyfile):
+    import launchcore_keystore as keystore
     source = keyfile.PassphraseSource(fd=args.passphrase_fd, file=args.passphrase_file)
-    return keyfile.open_keys(args.key_file, source)
+    return keystore.open_keys(args.key_file, source, keystore.store_for(args.no_keyring))
+
+
+def _needs_keyring(args) -> bool:
+    import launchcore_keystore as keystore
+    if getattr(args, "key_file", None) is None or getattr(args, "no_sign", False):
+        return False
+    return not (keystore.disabled(args.no_keyring)
+                or keystore.has_explicit_passphrase(args.passphrase_fd, args.passphrase_file))
 
 
 def cmd_image(args, keyfile) -> int:
@@ -136,13 +150,18 @@ def cmd_provision(args, keyfile) -> int:
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                     epilog=__doc__.split("\n\n", 1)[1],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
 
     def key_options(p, required=True):
         p.add_argument("--key-file", required=required, type=Path, help="encrypted .lckey file")
         p.add_argument("--passphrase-fd", type=int)
         p.add_argument("--passphrase-file", type=Path)
+        p.add_argument("--no-keyring", action="store_true",
+                       help="do not use a passphrase stored in the OS password store "
+                            "(launchcore_keys.py remember; also LAUNCHCORE_NO_KEYRING=1)")
 
     for name, func, help_text in (("image", cmd_image, "sign packaged application images"),
                                   ("bundle", cmd_bundle, "sign the bootloader in update bundles")):
@@ -176,7 +195,7 @@ def make_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = make_parser().parse_args(argv)
     try:
-        launchcore_venv.ensure(["cryptography"], __file__, argv)
+        launchcore_venv.ensure(["cryptography"] + (["keyring"] if _needs_keyring(args) else []), __file__, argv)
     except launchcore_venv.BootstrapError as error:
         print(f"launchcore_sign: {error}", file=sys.stderr)
         return 2

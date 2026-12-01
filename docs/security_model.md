@@ -21,6 +21,7 @@ installed per board by the bootloader into internal flash
 | A random host overwrites device secrets over LCRP | PROV_COMMIT requires a signature by a built-in key on signing bootloaders. |
 | Reading device secrets back over LCRP | LCRP has no command that reads the provisioning record; PROV_STATUS reports only its sequence and SHA-256. |
 | Someone with the repository signs firmware | The signing key is encrypted (Argon2id + ChaCha20-Poly1305); without the passphrase the key file is useless. |
+| Malware or another person on a machine where the passphrase was remembered (`launchcore_keys.py remember`) | Not prevented: anyone using that unlocked login session can read the OS password store entry and sign. The store protects the passphrase at rest (encrypted under the login, locked when logged out) and from other users; remember it only on personal machines and `forget` it before lending or retiring one ([key_management.md](key_management.md#remembering-the-passphrase-os-password-store)). |
 | Someone with an ST-Link reads internal flash | Readout protection (RDP level 1 or 2), see below. Public keys are not secret; the provisioning record is. |
 | A signature made for one kind of object reused as another | Every signed message starts with a domain string (image, bootloader, provisioning). |
 | Malleable or non-canonical signatures | Monocypher's `crypto_ed25519_check()` rejects S >= L and invalid points. |
@@ -39,7 +40,8 @@ Not covered:
   the image; provision them instead. (OTFDEC on STM32H7 is future work.)
 - **Physical attacks** on the MCU (glitching, decapping) beyond what RDP
   offers.
-- **A compromised build machine** while the key file is unlocked.
+- **A compromised build machine** while the key file is unlocked, or at
+  any time on a machine whose OS password store holds the passphrase.
 
 ## Signing modes
 
