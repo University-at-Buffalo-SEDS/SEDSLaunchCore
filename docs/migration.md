@@ -1,3 +1,95 @@
+# Migrating boards to LaunchCore 3.0.0
+
+3.0.0 is a major release: signatures are on by default. Bootloader,
+application and host tools move together (the whole stack is updated at once;
+no mixed 2.x/3.0 operation is supported).
+
+## What every board must do
+
+1. **Choose a signing mode** ([porting_guide.md](porting_guide.md#signatures-required-decision)).
+   `LAUNCHCORE_SIGNING` now defaults to `1`, so a board that only bumps its
+   pin fails to link its bootloader (`launchcore_signing_public_keys`
+   undefined) until it either:
+   - creates a key file and builds the bootloader with
+     `launchcore_enable_signing(TARGET <bootloader> KEYS keys/<name>.pub)`, or
+   - builds bootloader and application with `LAUNCHCORE_SIGNING=0` (bench
+     boards only).
+2. **Add the new sources**: `signing_policy.c` (bootloader and application),
+   `signing_auth.c` (bootloader), `provision.c` (bootloader and application),
+   `provision_install.c` (bootloader, with LCRP). Boards using
+   `launchcore_core` from LaunchCore's CMake get them automatically.
+3. **Sign images and bundles** in the release flow:
+   `launchcore_sign.py image --key-file keys/<name>.lckey <images>` (or
+   `mkimage.py --sign-key`), `mkbundle.py --sign-key` for bootloader bundles.
+   `mkbundle.py` with `--bootloader` now needs one of `--sign-key`,
+   `--bootloader-signature` or `--no-sign`.
+4. **Remove HMAC**: `hmac_sha256.c`, `bootloader_signature_hmac.c`,
+   `launchcore/hmac_sha256.h`, `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC`,
+   `launchcore_add_bootloader_signing_key()`,
+   `launchcore_bootloader_signing_key()`, `tools/sign_bootloader.py` and the
+   CMake cache variables `LAUNCHCORE_BOOTLOADER_SIGNATURE`/
+   `LAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE` are gone, and so is the platform
+   hook `platform_verify_bootloader_signature()` (delete board definitions;
+   the core verifies bundles itself). Old `*.key` HMAC files can be deleted
+   after the switch; they no longer protect anything.
+5. **Add a provisioning region** (optional but recommended) to the storage
+   layout (`provision_base`, `provision_size`, internal flash) and a
+   `launchcore_platform_device_uid()`; move per-vehicle secrets such as the
+   SEDSnet E2E key out of the image into a provisioning entry
+   ([provisioning.md](provisioning.md)).
+6. **Flash through the bootloader** with `tools/launchcore_flash.py` and a
+   board profile ([flashing.md](flashing.md)), or keep a board script and
+   call `launchcore_recover.py` with `--provision`.
+
+## Behaviour changes
+
+- Images carry `signature_key_id` where `reserved0` was (the header layout and
+  version are otherwise unchanged); `LAUNCHCORE_IMAGE_FLAG_SIGNED` (bit 2) is
+  now meaningful and `LAUNCHCORE_IMAGE_FLAG_NOSIGN` (bit 5) is new.
+- Signing bootloaders refuse unsigned images on every path, no-sign
+  bootloaders refuse signed ones; `launchcore_update_finish()` refuses the
+  same images early (`LAUNCHCORE_ERR_BAD_IMAGE`).
+- `LAUNCHCORE_VERIFY_AT_BOOT` (default on with signing) verifies the full
+  image on every boot and falls back to the other slot when a confirmed image
+  fails; set it to 0 to keep 2.x boot times (see the costs in
+  [security_model.md](security_model.md#costs)).
+- Bundles may have `bootloader_signature_size` 0 (no-sign); the signature
+  covers the bundle's bootloader version and size, not only its hash.
+- New statuses: `LAUNCHCORE_UPDATE_REASON_UNSIGNED` (13);
+  `LAUNCHCORE_RECOVERY_ERR_SIGNATURE` (7), `_ROLLBACK` (8), `_DEVICE` (9).
+- LCRP revision 2 (frame format unchanged): opcodes 7-11 and FINISH's stay
+  flag; revision 1 hosts keep working. `launchcore_lcrp_t` grew by the
+  provisioning buffer (`LAUNCHCORE_PROVISION_MAX_SIZE` + 48 bytes;
+  `LAUNCHCORE_LCRP_PROVISION=0` removes it).
+- `launchcore_storage_layout_t` has two new trailing fields; designated
+  initialisers need no change.
+- `tools/launchcore_flash.py` is a real tool now; `build.py flash --tool
+  launchcore` needs `--profile`.
+- Host tools that need packages create `.venv` (git-ignored) on first use;
+  set `LAUNCHCORE_NO_VENV=1` to manage packages yourself.
+
+## H7-Prototype
+
+- Replace `hmac_sha256 bootloader_signature_hmac` in `cmake/launchcore_h7.cmake`
+  with `signing_policy signing_auth provision provision_install` and
+  `launchcore_add_bootloader_signing_key(...)` with
+  `launchcore_enable_signing(TARGET ${H7_BOOTLOADER} KEYS keys/<vehicle>.pub)`;
+  drop `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC` from
+  `Bootloader/board_launchcore_config.h`.
+- `config/dev_bootloader_signing.key` and `tools/flight_keys.py`'s HMAC key
+  checks are replaced by `keys/*.lckey` + `keys/*.pub`; a development key file
+  can stay in the repository too (it is encrypted), with its passphrase in
+  the bring-up notes, while flight bootloaders are built with the flight
+  `.pub` only.
+- `config/dev_e2e.key` / `--key-file` compiled into the app become a
+  provisioning entry (`e2e-key=secret:e2e`); the app reads it with
+  `launchcore_provision_get(LAUNCHCORE_PROVISION_TAG_E2E_KEY, ...)`. This also
+  answers the open question about the E2E key in HyperFlash being outside RDP.
+- `./build.py flash` maps onto `launchcore_flash.py` with a profile like
+  `examples/flash_profiles/stm32h7_hyperflash.flash.json` (sector 6 for the
+  provisioning record); `./build.py protect` onto `--protect`.
+- Add the slot images' signing step before `ota` and `flash`.
+
 # Migrating boards from LaunchCore 1.1.0 to 2.0.0
 
 Everything new is opt-in. A board that only bumps its LaunchCore pin keeps its

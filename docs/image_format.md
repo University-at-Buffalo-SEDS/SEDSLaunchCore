@@ -2,8 +2,8 @@
 
 Each slot starts with `launchcore_image_header_t`, followed by the application
 vector table and firmware payload. The header includes image CRC32, SHA-256,
-version, XIP/COPY flags, vector table address, entry address, and reserved
-signature space.
+version, XIP/COPY flags, vector table address, entry address, and an Ed25519
+signature with the id of the key that made it (see [Signatures](#signatures)).
 
 The payload begins exactly at `slot_base_addr + header_size`, so the header
 size is also the vector table's offset in the slot. Packaging defaults to a
@@ -82,3 +82,38 @@ python3 tools/mkimage.py --input app_slotB.bin --output app_slotB.img \
   --cpu cortex-m7 --slot-base 0x91040000 --vector-table 0x91040400 \
   --elf app_slotB.elf --version 1.4.0 --xip
 ```
+
+## Signatures
+
+| Offset | Field | Signed |
+| --- | --- | --- |
+| 0..95 | magic, header version/size, image size, CRC32, SHA-256, version, `image_flags`, slot base, vector table, load and entry addresses, `min_bootloader_version`, `signature_key_id`, `reserved1` | yes |
+| 96..159 | `signature` (Ed25519) | |
+| 160..163 | `header_crc32` (covers 0..159) | |
+
+`image_flags`:
+
+| Bit | Flag | Meaning |
+| --- | --- | --- |
+| 2 | `LAUNCHCORE_IMAGE_FLAG_SIGNED` | `signature` is an Ed25519 signature over `"LCSIG-IMAGE-V1"` (16 bytes, NUL padded) followed by header bytes 0..95, by the key whose id is `signature_key_id` |
+| 5 | `LAUNCHCORE_IMAGE_FLAG_NOSIGN` | packaged with `mkimage.py --no-sign` for a no-sign bench bootloader |
+
+`signature_key_id` (formerly `reserved0`) is the first four bytes, little
+endian, of SHA-256 of the signing public key; 0 for unsigned images. Because
+the payload SHA-256 is inside the signed bytes, the signature covers the whole
+image. A signing bootloader runs only signed images; a no-sign bootloader
+only unsigned ones ([security_model.md](security_model.md)).
+
+Packaging and signing:
+
+```sh
+python3 tools/mkimage.py ... --output app.slotA.img                       # unsigned, sign later
+python3 tools/launchcore_sign.py image --key-file keys/flight.lckey app.slotA.img app.slotB.img
+python3 tools/mkimage.py ... --sign-key keys/flight.lckey --output app.img  # package and sign
+python3 tools/mkimage.py ... --no-sign --output app.bench.img             # bench boards only
+python3 tools/inspect_image.py app.slotA.img                              # shows the signing state
+```
+
+Signing never changes the payload or the layout: it sets the two fields and
+the flags and recomputes `header_crc32`, so a CI job can package and a
+release machine can sign.

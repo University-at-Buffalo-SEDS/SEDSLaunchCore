@@ -2,6 +2,76 @@
 
 ## Unreleased
 
+Major release (3.0.0): signed firmware by default, encrypted signing keys,
+device provisioning through the bootloader, and a generic bootloader flash
+tool for internal- and external-flash boards. Bootloader, application and
+host tools move together; see [docs/migration.md](docs/migration.md).
+
+### Breaking changes / migration
+
+- `LAUNCHCORE_SIGNING` defaults to 1: bootloaders accept only images,
+  bundles and provisioning records signed with Ed25519 by a built-in public
+  key, and fail to link without a key table
+  (`launchcore_enable_signing()`). `LAUNCHCORE_SIGNING=0` is an explicit
+  no-sign bench build that accepts only unsigned objects and refuses signed
+  ones (marked in the binary, in LCRP CAPS and with a CMake warning).
+- HMAC-SHA256 bootloader signatures are removed (`hmac_sha256.c`,
+  `bootloader_signature_hmac.c`, `sign_bootloader.py`,
+  `launchcore_add_bootloader_signing_key()`, the
+  `LAUNCHCORE_BOOTLOADER_SIGNATURE*` options) together with
+  `platform_verify_bootloader_signature()`.
+- Image header `reserved0` is now `signature_key_id`; new flag
+  `LAUNCHCORE_IMAGE_FLAG_NOSIGN`; new image statuses `ERR_UNSIGNED`,
+  `ERR_SIGNATURE`, `ERR_SIGNING_MODE`; update reason `UNSIGNED` (13); recovery
+  statuses `SIGNATURE` (7), `ROLLBACK` (8), `DEVICE` (9).
+- Bundle bootloader signatures cover the SHA-256, version and size; size 0
+  means unsigned. `mkbundle.py --bootloader` needs `--sign-key`,
+  `--bootloader-signature` or `--no-sign`.
+- `launchcore_storage_layout_t` gains `provision_base`/`provision_size`;
+  `launchcore_lcrp_t` gains the provisioning buffer.
+- `build.py flash --tool launchcore` takes `--profile`.
+
+### Added
+
+- Ed25519 verification with Monocypher 4.0.2 (vendored,
+  BSD-2-Clause/CC0) in `ed25519_verify.c`; `signing_policy.c` (application
+  and bootloader) and `signing_auth.c` (bootloader). Up to four keys for key
+  rotation via transition bundles.
+- `LAUNCHCORE_VERIFY_AT_BOOT` (default with signing): CRC32, SHA-256 and
+  signature of the slot about to boot on every boot; a confirmed slot that
+  fails is marked bad and the other slot boots.
+- Staged installs authenticate the staged image before erasing the target.
+- Encrypted key files (`tools/launchcore_keyfile.py`,
+  `tools/launchcore_keys.py`): Argon2id (or scrypt) + ChaCha20-Poly1305,
+  authenticated metadata, passphrase policy, TTY or fd/file/env passphrase
+  input; `new`, `info`, `public`, `check-pub`, `rekey`, `add-secret`,
+  `export-secret`.
+- `tools/launchcore_sign.py` (sign images and bundles, verify against .pub
+  files, build provisioning blobs); `mkimage.py --sign-key/--no-sign`;
+  `mkbundle.py --sign-key/--no-sign`; `inspect_image.py` shows the signing
+  state.
+- Provisioning records (`launchcore/provision.h`, `provision.c`,
+  `provision_install.c`): signed, sequence-numbered, optionally bound to the
+  MCU UID, stored in internal flash; `launchcore_provision_get()` /
+  `launchcore_provision_info()` for applications.
+- LCRP revision 2: CAPS, PROV_BEGIN/DATA/COMMIT/STATUS, FINISH stay flag;
+  `launchcore_recover.py --caps/--provision/--provision-status`.
+- `tools/launchcore_flash.py`: SWD bootloader stage (STM32_Programmer_CLI or
+  OpenOCD), LCRP app, provisioning and verification stages, and an opt-in
+  protection stage (WRP, RDP 1, and RDP 2 only with a per-board
+  `allow_rdp2` and a typed phrase); dry-run mode; JSON board profiles with
+  examples.
+- `tools/launchcore_venv.py` and pinned `tools/requirements.txt`: tools create
+  `.venv` (uv when available) and install their packages on first use.
+- `stm32h7_external_basic`: provisioning region (sector 6) and device UID.
+- Docs: security model, key management, provisioning, flashing; porting
+  guide sections for signing, provisioning and external-memory flashing.
+- Tests: RFC 8032 vectors, every signing accept/refuse case on every
+  install and boot path, key rotation, boot fallback, no-sign policy,
+  provisioning on both builds, LCRP revision 2 over pipes, external-flash
+  flashing on the H7 route table, key files, signing tools cross-checked by
+  the C verifier, flash tool, venv bootstrap.
+
 ## 2.0.0
 
 Major release for the H7-Prototype bring-up and the boards moving with it:

@@ -154,9 +154,9 @@ typedef struct __attribute__((packed)) {
     uint32_t load_addr;
     uint32_t entry_addr;
     uint32_t min_bootloader_version;
-    uint32_t reserved0;
+    uint32_t signature_key_id; /* 3.0; was reserved0 */
     uint32_t reserved1;
-    uint8_t signature[64];
+    uint8_t signature[64];     /* Ed25519 when image_flags has SIGNED */
     uint32_t header_crc32;
 } launchcore_image_header_t;
 ```
@@ -353,9 +353,6 @@ void platform_feed_watchdog(void);
 bool platform_validate_app_vector(uint32_t vector_table_addr,
                                   uint32_t stack_pointer,
                                   uint32_t reset_handler);
-bool platform_verify_bootloader_signature(const uint8_t hash[32],
-                                          const uint8_t *signature,
-                                          uint32_t signature_len);
 bool platform_flash_bootloader_image(uint32_t source_addr,
                                      uint32_t image_size);
 ```
@@ -438,23 +435,19 @@ Required behavior:
 
 - Validate manifest magic, version, size, and CRC.
 - Verify staged bootloader CRC32 and SHA-256.
-- Call `platform_verify_bootloader_signature()` before accepting a bootloader
-  image.
+- Verify the bootloader's Ed25519 signature (`launchcore_bootloader_authenticate()`,
+  over its SHA-256, version and size) before accepting a bootloader image.
 - Call `platform_flash_bootloader_image()` to perform the board-specific
   replacement operation.
 - Use metadata flags to track pending bootloader update state and whether
   application installation must continue after the bootloader update.
 
-Default or template implementations must fail closed for signature verification
-and bootloader flashing.
-
-An opt-in reference verifier is provided: built with
-`LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1`, `bootloader_signature_hmac.c` accepts
-only a 32-byte signature equal to `HMAC-SHA256(key, SHA-256(bootloader image))`,
-compared in constant time, with the key supplied by the board through
-`launchcore_bootloader_signing_key()`. `tools/sign_bootloader.py` creates keys
-and signatures for it. HMAC keys are shared secrets held by the bootloader; see
-`docs/security_model.md`.
+Default or template implementations must fail closed for bootloader flashing.
+Signature verification is part of the core (3.0): signing bootloaders
+(`LAUNCHCORE_SIGNING=1`, the default) accept only Ed25519 signatures by their
+built-in public keys on images, bundles and provisioning records; no-sign
+bench bootloaders accept only unsigned ones. See `docs/security_model.md` and
+`docs/key_management.md`.
 
 Combined bundles install a strictly newer signed bootloader first, set the
 continuation flag, and reset. The new bootloader then validates and installs the

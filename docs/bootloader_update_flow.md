@@ -30,61 +30,34 @@ Neither image must fit in RAM during download or validation.
 
 Hardware ports must implement:
 
-- `platform_verify_bootloader_signature`
 - `platform_flash_bootloader_image`
 - exact write-protection/option-byte policy for the bootloader region
 
 The default weak implementations fail closed.
 
-## Signing bootloaders with HMAC-SHA256 (optional)
+## Bootloader signatures
 
-`platform_verify_bootloader_signature(hash, signature, len)` receives the
-SHA-256 of the staged bootloader and the bundle's signature bytes. LaunchCore's
-opt-in implementation accepts exactly
-`HMAC-SHA256(key, SHA-256(bootloader.bin))`, 32 bytes, the same scheme the
-H7-Prototype bootloader verifies. Read `docs/security_model.md` first: the
-bootloader holds the shared key, so readout protection matters.
+The staged bootloader must carry an Ed25519 signature by one of the keys built
+into the **running** bootloader, over
 
-Board side:
-
-1. Add `bootloader/src/hmac_sha256.c` and
-   `bootloader/src/bootloader_signature_hmac.c` to the bootloader sources
-   (`LAUNCHCORE_HMAC_SHA256_SOURCE`, `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC_SOURCE`
-   from `cmake/launchcore_crypto.cmake`) and compile them with
-   `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC=1` (compiler definition or
-   `LAUNCHCORE_CONFIG_FILE`).
-2. Remove the board's own `platform_verify_bootloader_signature()`.
-3. Provide the key: `launchcore_add_bootloader_signing_key(TARGET <bootloader>
-   KEY_FILE <path outside the repo>)` generates
-   `launchcore_bootloader_signing_key()` in the build tree, or implement that
-   function yourself (for example from OTP).
-
-The top-level LaunchCore build does all three with
-`-DLAUNCHCORE_BOOTLOADER_SIGNATURE=hmac_sha256
--DLAUNCHCORE_BOOTLOADER_SIGNING_KEY_FILE=<path>`.
-
-Release side:
-
-```sh
-tools/sign_bootloader.py keygen --output ~/keys/board_bootloader.key   # once
-tools/sign_bootloader.py sign --key-file ~/keys/board_bootloader.key \
-    --bootloader build/Bootloader.bin --output build/Bootloader.sig
-tools/mkbundle.py --bootloader build/Bootloader.bin --bootloader-version 2 \
-    --bootloader-signature build/Bootloader.sig [--app app.launchcore.img] \
-    --output build/update.lcbundle
-tools/sign_bootloader.py verify --key-file ~/keys/board_bootloader.key \
-    --bundle build/update.lcbundle
+```
+"LCSIG-BOOT-V1" (16 bytes) || SHA-256(bootloader) || u32 version || u32 size
 ```
 
-Raise `LAUNCHCORE_BOOTLOADER_VERSION` in the new bootloader and pass the same
-number as `--bootloader-version`; a bundle only installs a strictly newer
-bootloader.
-On a single-bank part (staging and bootloader in the same flash bank, e.g.
-STM32H72x/73x) the bootloader cannot execute from the bank while erasing it.
-`bootloader/drivers/common/selfupdate.c` with
-`bootloader/drivers/stm32h7/stm32h7_selfupdate.c` copies the staged image to
-RAM, re-checks the copy's CRC-32 against staging, then erases and programs the
-bootloader sector from RAM-resident code with interrupts masked, verifies, and
-resets without returning to flash. The new bootloader then performs step 7 on
-its own (its version equals the bundle's). Place `.RamFunc*` in RAM in the
-bootloader linker script. Details: `docs/stm32h7_hyperbus.md`.
+where `version` is the bundle's `bootloader_version` (so a signed bootloader
+cannot be re-labelled as newer) and `size` its length.
+`launchcore_bootloader_update_verify_staged()` checks it after CRC32 and
+SHA-256 and before `platform_flash_bootloader_image()`. No-sign bench
+bootloaders accept only bundles with `bootloader_signature_size` 0.
+
+```sh
+python3 tools/mkbundle.py --bootloader build/Bootloader.bin --bootloader-version 4 \
+    --sign-key keys/flight.lckey --output build/boot.lcbundle
+python3 tools/launchcore_sign.py verify --pub keys/flight.pub build/boot.lcbundle
+```
+
+`mkbundle.py` needs one of `--sign-key`, `--bootloader-signature` (a raw
+64-byte signature made elsewhere) or `--no-sign`; `launchcore_sign.py bundle`
+signs an existing unsigned bundle. A key rotation uses a transition bundle: the
+new bootloader (trusting the new key) signed with the old key
+([key_management.md](key_management.md#rotation)).

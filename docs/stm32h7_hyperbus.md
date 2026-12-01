@@ -154,7 +154,7 @@ copy loops never become `memcpy` calls into erased flash; check a new port with
 
 The sequencing is host tested with fake flash ops (`tests/unit/test_selfupdate.c`):
 operation order, padding, retries, and that no path returns after the erase.
-`platform_verify_bootloader_signature()` stays with the board.
+Bundle signatures are checked by the core (Ed25519, `launchcore_enable_signing()`) before the self-update runs.
 
 ## Bring-up helpers
 
@@ -221,7 +221,7 @@ not the part:
 | `launchcore_board_hyperram_controller_init()` | `MX_OCTOSPI2_Init()`: Port2, CSHT 8, CSBOUND 23, REFRESH 200, its pins |
 | `launchcore_board_recovery_requested()` / `_deinit()` | USART2 LCRP window of 300 ms (`recovery_transport.c`) |
 | `launchcore_board_publish_boot_facts()` | the boot-info writer |
-| `platform_verify_bootloader_signature()` | HMAC-SHA256 with the board key |
+| bundle signature | Ed25519 in the core; the board supplies `keys/*.pub` through `launchcore_enable_signing()` |
 
 The device parameters (`HB_*_PARAMS_*`), the OCTOSPI instance macros and the
 `board_config.h` addresses are the other values a different board changes.
@@ -248,7 +248,8 @@ The device parameters (`HB_*_PARAMS_*`), the OCTOSPI instance macros and the
 | `platform.c` `platform_validate_app_vector` | `launchcore/drivers/app_vector.h` | yes |
 | `platform.c` `s_new_bootloader`, `ram_rewrite_sector0`, `platform_flash_bootloader_image` | `drivers/common/selfupdate.c` + `drivers/stm32h7/stm32h7_selfupdate.c` | yes |
 | `platform.c` reset, watchdog, reset reason | template `platform.c` | yes |
-| `platform.c` HMAC signature, `sha256_hardware.c`, `recovery_transport.c` | not part of these drivers | no |
+| `platform.c` HMAC signature | replaced by Ed25519 in the core (3.0) | delete |
+| `sha256_hardware.c`, `recovery_transport.c` | not part of these drivers | no |
 | `board_config.h` | template `board_config.h` (same names and values) | keep as the board's copy |
 | `board_platform.h` `board_boot_status_t` | `g_hb_flash`/`g_hb_ram` + boot facts | yes |
 | `cmake/linker/bootloader.ld` | template `linker_bootloader.ld` (same sections, `.RamFunc` in `.data`) | keep until linker generation covers `.RamFunc` |

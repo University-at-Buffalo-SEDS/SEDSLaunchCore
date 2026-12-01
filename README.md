@@ -31,13 +31,23 @@ The current repository includes:
 - Full-flash single-slot installation through external staging or bootloader
   recovery streaming when A/B capacity is unavailable.
 - Streamed app-only, bootloader-only, and combined bootloader-plus-app bundles.
-- Staged bootloader-update manifest flow with a separate bootloader signature hook.
+- Staged bootloader-update manifest flow with Ed25519-signed bootloaders.
 - Minimal recovery command parser and an optional LCRP binary recovery
   protocol with its host tool (`tools/launchcore_recover.py`).
 - Optional routing storage driver with lazy erase-on-first-write, STM32 HAL
-  hardware SHA-256, HMAC-SHA256 bootloader signatures, a boot-info hand-off
+  hardware SHA-256, Ed25519 signatures on images and bootloader bundles (keys in
+  passphrase-encrypted files), device provisioning, a generic bootloader flash tool, a boot-info hand-off
   block, per-slot linker generation, and STM32H7 HyperBus/XIP drivers.
 - Python image and metadata inspection tools.
+
+Security (3.0): bootloaders verify Ed25519 signatures on every image, bundle
+and provisioning record and hold public keys only; the signing key lives in a
+passphrase-encrypted key file in the board repository. Start with
+[`docs/security_model.md`](docs/security_model.md),
+[`docs/key_management.md`](docs/key_management.md),
+[`docs/provisioning.md`](docs/provisioning.md) and
+[`docs/flashing.md`](docs/flashing.md). The host tools install their Python
+packages into `.venv` on first use (`tools/requirements.txt`).
 
 Build and test on the host:
 

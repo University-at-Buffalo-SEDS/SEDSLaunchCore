@@ -3,7 +3,9 @@
 LaunchCore has two recovery interfaces:
 
 - **LCRP**, a binary framed protocol that installs a full slot-A image over a
-  byte link (UART, USB CDC, ST-Link VCP). LaunchCore owns the protocol core
+  byte link (UART, USB CDC, ST-Link VCP) and, from revision 2, reports the
+  bootloader's capabilities and stores a provisioning record
+  ([provisioning.md](provisioning.md)). LaunchCore owns the protocol core
   (`bootloader/src/recovery_lcrp.c`, `launchcore/recovery_lcrp.h`) and the host
   tool (`tools/launchcore_recover.py`); a board supplies only byte I/O hooks.
 - A small text command parser, `launchcore_recovery_handle_command()` in
@@ -24,7 +26,7 @@ header followed by `length` payload bytes:
 | 0 | 4 | `magic` | `0x5052434C`, the ASCII bytes `LCRP` |
 | 4 | 1 | `version` | `1` |
 | 5 | 1 | `opcode` | request opcode; responses use `opcode | 0x80` |
-| 6 | 2 | `length` | payload bytes, at most 256 |
+| 6 | 2 | `length` | payload bytes, at most 256 (responses: 8, or 8 + opcode data) |
 | 8 | 4 | `offset` | request argument; in responses the status |
 | 12 | 4 | `crc32` | CRC-32 (zlib/IEEE) of header bytes 0..11, continued over the payload |
 
@@ -38,12 +40,55 @@ Requests:
 | 4 | FINISH | 0 | none | validate (header, CRC32, SHA-256, slot base), mark slot A pending, clear the metadata recovery request, reset |
 | 5 | ABORT | 0 | none | abandon the active install (slot A is marked bad) |
 | 6 | RESET | 0 | none | reset the board |
+| 7 | CAPS | 0 | none | report capabilities (revision 2) |
+| 8 | PROV_BEGIN | blob size | none | start receiving a provisioning blob (`LAUNCHCORE_PROVISION_MIN_SIZE`..`LAUNCHCORE_PROVISION_MAX_SIZE`) |
+| 9 | PROV_DATA | byte offset | 1..256 blob bytes | in order |
+| 10 | PROV_COMMIT | 0 | none | `launchcore_provision_install()`: check and store; the RAM copy is wiped either way |
+| 11 | PROV_STATUS | 0 | none | report the stored record (never its contents) |
+
+FINISH's `offset` is 0, or `LAUNCHCORE_LCRP_FINISH_STAY` (1) on revision 2:
+after a successful install the bootloader stays in recovery instead of
+resetting, so the host can provision and then send RESET. Other FINISH
+offsets answer 2. FINISH also applies the signature policy
+([security_model.md](security_model.md)) and answers 7 for an unsigned image
+on a signing bootloader, an untrusted key or a bad signature, and for a
+signed image on a no-sign bootloader.
 
 Each valid request gets exactly one response: `opcode | 0x80`, `offset` set to
 a `launchcore_recovery_status_t` (0 ok, 1 unknown command, 2 bad argument,
-3 storage, 4 bad state/offset, 5 bad image, 6 no space) and an 8-byte payload
-`{u32 expected_offset, u32 slot_a_size}`. `expected_offset` is the next DATA
-offset the bootloader will accept; `slot_a_size` comes from the storage layout.
+3 storage, 4 bad state/offset, 5 bad image, 6 no space, 7 signature refused,
+8 provisioning rollback, 9 provisioning bound to another device) and a payload
+starting with `{u32 expected_offset, u32 slot_a_size}`. `expected_offset` is
+the next DATA offset the bootloader will accept (for PROV_* requests: the
+next PROV_DATA offset); `slot_a_size` comes from the storage layout. CAPS,
+PROV_COMMIT and PROV_STATUS append opcode data after these 8 bytes; every
+other response is exactly 8 bytes, as in revision 1.
+
+### Revision 2 data
+
+CAPS (52 bytes after the standard 8):
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 2 | LCRP revision (`2`) |
+| 2 | 2 | features: bit 0 provisioning, bit 1 FINISH_STAY, bit 2 device UID available |
+| 4 | 4 | `LAUNCHCORE_BOOTLOADER_VERSION` |
+| 8 | 4 | slot A base |
+| 12 | 4 | `LAUNCHCORE_LCRP_WRITE_ALIGN` |
+| 16 | 1 | signing mode: 0 no-sign, 1 Ed25519 |
+| 17 | 1 | number of built-in keys |
+| 18 | 2 | `LAUNCHCORE_PROVISION_MAX_SIZE` |
+| 20 | 16 | up to four key ids (zero padded) |
+| 36 | 16 | device UID (zero when unavailable) |
+
+PROV_COMMIT and PROV_STATUS (48 bytes after the standard 8): `u32 state`
+(0 not provisioned, 1 valid, 2 corrupt, 3 no provisioning region), `u32
+sequence`, `u32 blob size`, `u32 key id`, `u8 sha256[32]` of the stored blob.
+
+Revision 1 bootloaders answer opcodes 7-11 with status 1 (unknown command),
+and ignore FINISH's offset (they always reset); the host tool checks CAPS
+before using FINISH_STAY or provisioning. The frame format (`version` 1) is
+unchanged, so revision 1 hosts work with revision 2 bootloaders.
 
 Rules enforced by the core:
 
@@ -64,7 +109,7 @@ Rules enforced by the core:
 
 `tests/fixtures/lcrp_golden.txt` holds reference request/response bytes taken
 from the original ActuatorBoard26 implementation; the C and Python tests both
-replay it.
+replay it. (Its unknown-opcode exchange uses opcode 0x7F since revision 2.)
 
 ## Listen-after-reset window
 
@@ -115,6 +160,7 @@ bool platform_recovery_requested(void)
 }
 ```
 
+and `provision.c` (plus `provision_install.c` unless `LAUNCHCORE_LCRP_PROVISION=0`),
 and build every LaunchCore source with `LAUNCHCORE_RECOVERY_LCRP=1` (compiler
 definition or `LAUNCHCORE_CONFIG_FILE`). Then `recovery_lcrp.c` provides
 `launchcore_recovery_run()` and `recovery.c` (still useful for
@@ -162,10 +208,14 @@ All are `#ifndef` defaults in `launchcore/recovery_lcrp.h` (which includes
 | `LAUNCHCORE_LCRP_BEGIN_RESTARTS` | `1` | BEGIN during an install aborts and restarts it; `0` answers bad state instead. |
 | `LAUNCHCORE_LCRP_RESET_DELAY_MS` | `20u` | Pause between the final response and the reset. |
 | `LAUNCHCORE_LCRP_POLL_MS` | `10u` | Longest single `read_byte()` wait. |
+| `LAUNCHCORE_LCRP_PROVISION` | `1` | Serve PROV_* (needs `provision.c`, `provision_install.c` and a `provision_size` in the layout); `0` answers them with 1. |
+| `LAUNCHCORE_PROVISION_MAX_SIZE` | `1024u` | Largest provisioning blob; the LCRP instance holds this many bytes plus 48. |
 
-Cost (arm-none-eabi-gcc `-Os`, Cortex-M7/M33): about 1.0 KiB of code for the
-core, 1.1 KiB and 283 bytes of RAM with `LAUNCHCORE_RECOVERY_LCRP=1`. Nothing
-when the file is not compiled.
+Cost (arm-none-eabi-gcc `-Os`, Cortex-M4/M7/M33): about 1.8 KiB of code for
+the core (revision 1 was 1.0 KiB), plus `provision.c` (1.0 KiB) and
+`provision_install.c` (0.5 KiB); RAM about 300 bytes plus the provisioning
+buffer (`LAUNCHCORE_PROVISION_MAX_SIZE` + 48). Nothing when the file is not
+compiled.
 
 ## Host tool
 
@@ -173,7 +223,13 @@ when the file is not compiled.
 python3 tools/launchcore_recover.py /dev/ttyACM0 app.slotA.launchcore.img \
     --slot-base 0x08010000 --wait-for-bootloader 30
 python3 tools/launchcore_recover.py /dev/ttyACM0 --info
+python3 tools/launchcore_recover.py /dev/ttyACM0 --caps
+python3 tools/launchcore_recover.py /dev/ttyACM0 app.img --provision board.lcprov   # stays, provisions, resets
+python3 tools/launchcore_recover.py /dev/ttyACM0 --provision-status
 ```
+
+For factory flashing use `tools/launchcore_flash.py` ([flashing.md](flashing.md)),
+which runs the SWD stage, these LCRP steps and the checks between them.
 
 The tool validates the image (header CRC, payload CRC32 and SHA-256, and with
 `--slot-base` the slot) before opening the port, sends INFO, BEGIN, DATA in

@@ -72,7 +72,7 @@ function(launchcore_apply_arm_options target_name cpu)
 endfunction()
 
 set(_LAUNCHCORE_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
-# Optional crypto sources (hardware SHA-256, HMAC bootloader signatures).
+# Crypto sources and helpers (hardware SHA-256, Ed25519 signatures).
 include("${CMAKE_CURRENT_LIST_DIR}/launchcore_crypto.cmake")
 get_filename_component(_LAUNCHCORE_ROOT_DIR "${_LAUNCHCORE_CMAKE_DIR}/.." ABSOLUTE)
 

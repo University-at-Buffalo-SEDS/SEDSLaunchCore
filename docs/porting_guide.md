@@ -68,6 +68,74 @@ Except for `stm32h7_external_basic`, these templates are intentionally not board
 starting points with placeholder flash drivers, conservative vector validation,
 and linker memory regions that must be adjusted for the exact part number.
 
+## Signatures (required decision)
+
+Every 3.0 board chooses, explicitly, one of:
+
+- **Signing bootloader** (default, flight hardware). Add the verifier and the
+  public key(s):
+
+  ```cmake
+  include(${LC}/cmake/launchcore_crypto.cmake)
+  target_sources(MyBootloader PRIVATE ${LAUNCHCORE_SIGNING_POLICY_SOURCE} ${LAUNCHCORE_SIGNING_AUTH_SOURCE})
+  launchcore_enable_signing(TARGET MyBootloader KEYS ${CMAKE_SOURCE_DIR}/keys/flight.pub)
+  ```
+
+  `launchcore_enable_signing()` adds `ed25519_verify.c`, Monocypher, the
+  include path, `LAUNCHCORE_SIGNING=1` and a generated
+  `launchcore_signing_public_keys()`. The application compiles
+  `signing_policy.c` only (it never needs keys). Sign every image
+  (`launchcore_sign.py image` or `mkimage.py --sign-key`) and bundle
+  (`mkbundle.py --sign-key`); see [key_management.md](key_management.md).
+  Budget about 11.1 KiB of flash and 2 KiB of stack for verification.
+- **No-sign bench bootloader**: compile every LaunchCore source of the
+  bootloader *and* the application with `LAUNCHCORE_SIGNING=0`, call
+  `launchcore_report_no_sign("<target>")` in CMake, package images with
+  `mkimage.py --no-sign` and bundles with `mkbundle.py --no-sign`.
+
+A signing build without a key table fails to link
+(`launchcore_signing_public_keys` undefined) rather than accepting anything.
+
+## Provisioning region
+
+Give the layout a `provision_base`/`provision_size` in internal flash (whole
+erase units, no overlap with any other region, writable by the bootloader
+only) and, if the MCU has a unique id, implement
+`launchcore_platform_device_uid()` (STM32: 96-bit UID at `UID_BASE`, for
+example `0x1FFF7590` on G4, `0x08FFF800` on H5, `0x0BFA0700` on U5,
+`0x1FF1E800` on H7; check the reference manual). Compile `provision.c` into
+bootloader and application and `provision_install.c` into the bootloader.
+Details: [provisioning.md](provisioning.md).
+
+## Flashing boards with external memory
+
+Factory flashing through the bootloader ([flashing.md](flashing.md)) works the
+same for internal and external slots. For a board whose slots are in
+QSPI/OCTOSPI NOR or HyperFlash (and whose RAM may be external too):
+
+1. Keep the bootloader, metadata, persistent store and provisioning record in
+   internal flash; put the slots behind a backend driver for the external
+   chip and compose them with `storage_route.c` (copy the route table of
+   `stm32h7_external_basic/storage_external_flash.c`). Give the external route
+   its sector size and program unit, `LAZY_ERASE`, `NO_REPROGRAM`,
+   `PARTIAL_UNIT` and `MEMORY_MAPPED`, and writable windows for the two slots
+   only.
+2. Initialise external RAM in `platform_external_ram_init()` and the flash
+   controller in `platform_external_flash_init()`, in indirect mode. The
+   core switches to memory-mapped mode only right before jumping to an XIP
+   image; recovery erase/program/verify all run in indirect mode from the
+   internal-flash bootloader.
+3. Set `LAUNCHCORE_LCRP_WRITE_ALIGN` to the external program unit (16 for
+   HyperFlash ECC, 1-256 for most QSPI NOR page programs; the host sends
+   multiples of 16) and serve LCRP on a UART/USB link.
+4. Package slot images for their execution addresses (`mkimage.py --slot-base
+   0x9xxx_xxxx --xip`), sign them, and write a flash profile with
+   `slot_a_base` set to the external address. The programmer only ever writes
+   the internal bootloader; no external loader is needed.
+5. Test with the route mocks: `tests/unit/test_lcrp_external_flash.c` shows
+   the checks (slot base refused before any write, lazy erase, signature over
+   the external slot, provisioning to internal flash).
+
 ## Optional drivers
 
 `bootloader/drivers` holds opt-in drivers that a board lists explicitly next to
@@ -214,7 +282,10 @@ path: it silently drops options added upstream.
 | `LAUNCHCORE_RECOVERY_LCRP` and `LAUNCHCORE_LCRP_*` (`recovery_lcrp.h`) | see `docs/recovery_protocol.md` | Opt-in LCRP recovery protocol: listen window, write alignment, frame timeout. |
 | `LAUNCHCORE_SHA256_STM32_HAL_TIMEOUT_MS` | `1000u` | HAL timeout for the optional STM32 HASH SHA-256 backend. |
 | `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT` | `0` | `1`: the default SHA-256 lock hooks forward to `board_sha256_lock/unlock` (H7-Prototype names). |
-| `LAUNCHCORE_BOOTLOADER_SIGNATURE_HMAC` | `0` | `1`: `bootloader_signature_hmac.c` defines `platform_verify_bootloader_signature` as HMAC-SHA256 (see `docs/bootloader_update_flow.md`). |
+| `LAUNCHCORE_SIGNING` | `1` | `1`: Ed25519 signing bootloader (needs `ed25519_verify.c`, Monocypher and a key table); `0`: no-sign bench build. Same value in bootloader and application. See [security_model.md](security_model.md). |
+| `LAUNCHCORE_SIGNING_MAX_KEYS` | `4u` | Most built-in public keys used. |
+| `LAUNCHCORE_VERIFY_AT_BOOT` | `LAUNCHCORE_SIGNING` | Full CRC32 + SHA-256 + signature check of the slot about to boot on every boot, with fallback to the other slot. |
+| `LAUNCHCORE_PROVISION_MAX_SIZE` | `1024u` | Largest provisioning blob ([provisioning.md](provisioning.md)). |
 | `LAUNCHCORE_BOOT_INFO_ENABLE` | `0` | Write the boot-info block before the jump (`docs/boot_info.md`); needs `bootloader/src/boot_info.c`. |
 | `LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK` | `0` | Call `platform_boot_info_fill()` to add external-memory status and board data. |
 | `LAUNCHCORE_BOOT_INFO_REGION_SIZE` | `128u` | Bytes reserved for the block; match the linker generator's `BOOT_INFO_SIZE`. |
@@ -268,8 +339,8 @@ application that hashes from more than one thread overrides them with a mutex
 (make them no-ops before the scheduler starts and in interrupt context). Rules:
 always pair each init with exactly one final on the same thread, and never
 start a second digest before finishing the first. LaunchCore's own callers
-call final on their error paths too, and `launchcore_hmac_sha256` runs its two
-digests one after the other. The H7-Prototype names
+call final on their error paths too. (Ed25519 verification uses Monocypher's
+own SHA-512 and never holds the SHA-256 lock.) The H7-Prototype names
 `board_sha256_lock/unlock` are kept with `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT=1`;
 new ports should override the `launchcore_` names.
 ## XIP applications that program their own flash

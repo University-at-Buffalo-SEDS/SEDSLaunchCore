@@ -20,6 +20,11 @@ All built-in templates can be checked with:
 python3 build.py bsp-templates
 ```
 
+Templates build signing bootloaders (`LAUNCHCORE_SIGNING=ON`). Host builds
+without `-DLAUNCHCORE_SIGNING_PUBLIC_KEYS=...` trust the public RFC 8032 test
+key so they link; firmware (toolchain) builds need real `.pub` files or
+`-DLAUNCHCORE_SIGNING=OFF` for a no-sign bench bootloader.
+
 Template inventory:
 
 - `templates/stm32g4_internal_basic`
