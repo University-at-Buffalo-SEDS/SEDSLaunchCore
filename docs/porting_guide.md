@@ -97,12 +97,15 @@ Every 3.0 board chooses, explicitly, one of:
   grow the region to 24-32 KiB or use `compact`
   ([security_model.md](security_model.md#fitting-a-signing-bootloader-on-g4-boards)).
 
-  Hardware: on parts with a HASH peripheral (STM32H730/H733/H735, STM32H5
-  except H503, STM32U5) compile `sha256_stm32_hal.c` with the HAL HASH
-  driver instead of `sha256.c`; LaunchCore's CMake does it automatically
-  (`LAUNCHCORE_SHA256_BACKEND=auto`, or `launchcore_select_sha256_backend()`
-  in a board's CMake) when the HAL is given. No STM32 PKA computes Ed25519,
-  so signatures stay in software (see
+  Hardware: on parts with a HASH peripheral (STM32H730/H733/H735, every
+  STM32H5, STM32U5) compile `sha256_stm32_hal.c` with the HAL HASH driver
+  instead of `sha256.c`, and on every STM32G4/H5/H7/U5 compile
+  `crc32_stm32.c` (the CRC unit) instead of `crc32.c`; LaunchCore's CMake
+  does both automatically (`LAUNCHCORE_SHA256_BACKEND=auto`,
+  `LAUNCHCORE_CRC32_BACKEND=auto`, or `launchcore_select_sha256_backend()` /
+  `launchcore_select_crc32_backend()` in a board's CMake) when the HAL or
+  CMSIS headers are given. Do it in the bootloader *and* the application. No
+  STM32 PKA computes Ed25519, so signatures stay in software (see
   [security_model.md](security_model.md#hardware-crypto-per-part)).
 - **No-sign bench bootloader**: compile every LaunchCore source of the
   bootloader *and* the application with `LAUNCHCORE_SIGNING=0` and call
@@ -318,10 +321,11 @@ path: it silently drops options added upstream.
 | `LAUNCHCORE_BOOTLOADER_VERSION` | `1u` | Version of this bootloader build; bundles with a newer bootloader version are installed. Raise it with every bootloader release. |
 | `LAUNCHCORE_DEFAULT_MAX_BOOT_ATTEMPTS` | `3u` | Boot attempts a pending image gets before it is rejected. |
 | `LAUNCHCORE_STORAGE_LAZY_MAX_SECTORS` | `256u` | Sectors all lazy-erase routes of the routing driver may hold together (two RAM bits each, only when `storage_route.c` is compiled). See [storage.md](storage.md). |
-| `LAUNCHCORE_VALIDATE_CHUNK_SIZE` (`image.h`) | `256u` | Stack buffer used for chunked CRC32/SHA-256 validation and copies. |
+| `LAUNCHCORE_VALIDATE_CHUNK_SIZE` (`image.h`) | `256u` | Stack buffer used for chunked CRC32/SHA-256 validation and copies. Keep it a multiple of 64; larger chunks cut the per-call overhead of the hardware CRC-32 and SHA-256 backends. |
 | `LAUNCHCORE_RECOVERY_LCRP` and `LAUNCHCORE_LCRP_*` (`recovery_lcrp.h`) | see `docs/recovery_protocol.md` | Opt-in LCRP recovery protocol: listen window, write alignment, frame timeout. |
 | `LAUNCHCORE_SHA256_STM32_HAL_TIMEOUT_MS` | `1000u` | HAL timeout for the optional STM32 HASH SHA-256 backend. |
 | `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT` | `0` | `1`: the default SHA-256 lock hooks forward to `board_sha256_lock/unlock` (H7-Prototype names). |
+| `LAUNCHCORE_CRC32_STM32_CHUNK` | `1024u` | Most bytes the CRC-unit backend feeds per lock/unlock window (interrupts stay masked that long with the default lock: about one AHB cycle per byte). |
 | `LAUNCHCORE_SIGNING` | `1` | `1`: Ed25519 signing bootloader (needs `ed25519_verify.c`, Monocypher and a key table); `0`: no-sign bench build. Same value in bootloader and application. See [security_model.md](security_model.md). |
 | `LAUNCHCORE_SIGNING_MAX_KEYS` | `4u` | Most built-in public keys used. |
 | `LAUNCHCORE_VERIFY_AT_BOOT` | `LAUNCHCORE_SIGNING` | Full CRC32 + SHA-256 + signature check of the slot about to boot on every boot, with fallback to the other slot. |
@@ -340,11 +344,18 @@ read and write the shared metadata.
 the STM32 HASH peripheral through the ST HAL. It replaces `sha256.c`; never link
 both. Digests are identical to the software backend.
 
-- **LaunchCore CMake:** `-DLAUNCHCORE_SHA256_BACKEND=stm32_hal` with
-  `LAUNCHCORE_STM32_HAL_INCLUDE_DIRS` (HAL, CMSIS device/core, and the directory
-  holding `stm32xxxx_hal_conf.h`), `LAUNCHCORE_STM32_HAL_DEFINITIONS` (e.g.
-  `STM32H563xx;USE_HAL_DRIVER`) and `LAUNCHCORE_STM32_HAL_SOURCES` (the HAL
-  HASH driver and what it needs). The default is `software`.
+- **LaunchCore CMake:** `LAUNCHCORE_STM32_HAL_INCLUDE_DIRS` (HAL, CMSIS
+  device/core, and the directory holding `stm32xxxx_hal_conf.h`),
+  `LAUNCHCORE_STM32_HAL_DEFINITIONS` (e.g. `STM32H563xx;USE_HAL_DRIVER`) and
+  `LAUNCHCORE_STM32_HAL_SOURCES` (the HAL HASH driver, `stm32xxxx_hal.c` for
+  `HAL_GetTick`, and `HAL_HASH_MODULE_ENABLED` in the definitions when the
+  board's `hal_conf.h` leaves it off). With the default
+  `LAUNCHCORE_SHA256_BACKEND=auto` a firmware build then uses the HASH
+  peripheral whenever the part has one; `stm32_hal` forces it, `software`
+  turns it off. The family whose device header is checked comes from the
+  board name (`stm32h5...` -> `stm32h5xx.h`); set `LAUNCHCORE_STM32_FAMILY`
+  (e.g. `STM32U5` for the `stm32u7_*` templates built for a U5 part) when it
+  differs.
 - **Board CMake that lists core sources:** swap `sha256.c` for
   `${sedslaunchcore_SOURCE_DIR}/bootloader/src/sha256_stm32_hal.c`. Boards with
   the `LAUNCHCORE_HARDWARE_SHA256_SOURCE` hook set it to that path (or to
@@ -362,6 +373,11 @@ chosen from the HAL's own macros: `HASH_BYTE_SWAP` means the current API
 `HASH_ALGOSELECTION_SHA256`), `HASH_DATATYPE_8B` the legacy one (STM32U5/H7:
 `HAL_HASHEx_SHA256_Accmlt`/`Accmlt_End`). Force it with
 `LAUNCHCORE_SHA256_STM32_HAL_API=1` (legacy) or `2` (current).
+
+Only whole 64-byte blocks reach the peripheral before the final call. Runs of
+whole blocks from a word-aligned caller buffer (LaunchCore's validation
+chunks are aligned) go to the HAL in one call; other input is copied through
+the context one block at a time.
 
 The backend enables the HASH clock itself in `launchcore_sha256_init()` and does
 not define `HAL_HASH_MspInit`, so it cannot collide with a CubeMX-generated
@@ -383,6 +399,79 @@ call final on their error paths too. (Ed25519 verification uses Monocypher's
 own SHA-512 and never holds the SHA-256 lock.) The H7-Prototype names
 `board_sha256_lock/unlock` are kept with `LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT=1`;
 new ports should override the `launchcore_` names.
+## Hardware CRC-32 (STM32 CRC unit)
+
+`bootloader/src/crc32_stm32.c` implements `launchcore_crc32()` and
+`launchcore_crc32_update()` on the STM32 CRC unit. It replaces `crc32.c`;
+never link both. Results are bit-identical to the software CRC-32 and to
+Python's `zlib.crc32()` (CRC-32/IEEE: polynomial 0x04C11DB7, reflected input
+and output, init and xor-out 0xFFFFFFFF), for any alignment, length and split
+of the input. Every STM32G4, H5, H7 and U5 has the same CRC unit (programmable
+polynomial, input/output bit reversal); the unit takes a 32-bit word in 4 AHB
+cycles, about 50 times faster than the software loop (see
+[security_model.md](security_model.md#costs)).
+
+It is register level: only the CMSIS device header is needed, not the HAL.
+The header is found by family (`stm32g4xx.h`, `stm32h5xx.h`, `stm32h7xx.h`,
+`stm32u5xx.h`, with the part macro such as `STM32H735xx` defined) or named
+with `LAUNCHCORE_STM32_DEVICE_HEADER`.
+
+- **LaunchCore CMake:** `LAUNCHCORE_CRC32_BACKEND=auto` (default) uses the CRC
+  unit on firmware builds given `LAUNCHCORE_STM32_CMSIS_INCLUDE_DIRS` (CMSIS
+  device and core directories; `LAUNCHCORE_STM32_HAL_INCLUDE_DIRS` serves as
+  well) and the part macro in `LAUNCHCORE_STM32_DEVICE` or
+  `LAUNCHCORE_STM32_HAL_DEFINITIONS`. `stm32` forces it, `software` turns it
+  off. The bootloader and the application library get the same backend.
+- **Board CMake that lists core sources:** in the bootloader and in the
+  application, replace `crc32.c` with `crc32_stm32.c`:
+
+  ```cmake
+  include(${sedslaunchcore_SOURCE_DIR}/cmake/launchcore_crypto.cmake)
+  launchcore_select_crc32_backend(OUT crc_backend FAMILY STM32H7
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32H7xx/Include
+                 ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Include
+    DEFINITIONS STM32H735xx
+    SOURCE_VAR crc_source)   # crc32_stm32.c or crc32.c
+  ```
+
+  and compile `${crc_source}` where `crc32.c` was listed, with the CMSIS
+  include directories and the part macro (which STM32 board builds already
+  have).
+
+**How it drives the unit.** Each call loads the running CRC into the unit
+(`INIT` = bit-reversed `~crc`, then `CR.RESET`), writes whole 32-bit words
+with `REV_IN` = by word and the unaligned start and end bytes with 8-bit
+writes and `REV_IN` = by byte, and reads the result with `REV_OUT`. No state
+stays in the unit between calls, so streaming (`update` across calls, across
+storage chunks) needs nothing from the caller.
+
+**Ownership and thread safety.** The application may use the CRC unit itself
+(for example a CubeMX `hcrc` with its own polynomial). LaunchCore borrows it
+for at most `LAUNCHCORE_CRC32_STM32_CHUNK` bytes at a time between
+`launchcore_crc32_lock()` and `launchcore_crc32_unlock()`, and inside that
+window saves and restores the data register (the running CRC), `CR`, `INIT`,
+`POL` and the clock enable bit. The default hooks (weak) mask interrupts with
+PRIMASK and restore the caller's mask, so on a single core each window is
+atomic against threads and interrupt handlers, and an application half way
+through `HAL_CRC_Accumulate()` continues unaffected. Override the hooks (for
+example with an RTOS mutex, or to also stop a DMA stream) only when the
+application feeds the CRC unit by DMA or a second core shares it; or build
+that application with `crc32.c`. The bootloader is single threaded and needs
+nothing.
+
+**Self-test.** Before its first use, the backend compares the unit with the
+software CRC-32 on known answers, every alignment and a split input; a unit
+that disagrees is never used and the software CRC-32 takes over, so a wrong
+configuration can slow a board down but not change a result.
+`launchcore_crc32_self_test()` re-runs the comparison and returns whether the
+unit passed, and `launchcore_crc32_hardware_active()` says which path is in
+use: call them from a board's self-test or test command (with `crc32.c`, the
+first checks the software against `LAUNCHCORE_CRC32_CHECK_VALUE` and the
+second returns `false`).
+
+Cost: about 0.6 KiB of bootloader flash over the software CRC-32 (unit
+driver, save/restore and self-test).
+
 ## XIP applications that program their own flash
 
 An application that executes in place from external NOR without

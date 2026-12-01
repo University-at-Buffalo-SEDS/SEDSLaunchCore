@@ -110,20 +110,38 @@ bytes (little endian) of SHA-256 of the public key.
 
 ## Costs
 
-Bootloader `.text` of the BSP templates (arm-none-eabi-gcc 14.3 `-Os
--ffunction-sections`, `--gc-sections`; RFC 8032 test key):
+Bootloader `.text` of the BSP templates (arm-none-eabi-gcc 14.3
+`MinSizeRel` (`-Os`), `-ffunction-sections`, `--gc-sections`,
+`--specs=nosys.specs`; RFC 8032 test key), in bytes. "CRC unit" builds pass
+the CMSIS headers (`LAUNCHCORE_CRC32_BACKEND=auto` picks `crc32_stm32.c`),
+"HASH" builds the HAL HASH driver (`LAUNCHCORE_SHA256_BACKEND=auto` picks
+`sha256_stm32_hal.c`). Parts: G491 for `stm32g4_*`, H523 for `stm32h5_*`,
+H735 for `stm32h7_*`, U585 for `stm32u7_*` (`LAUNCHCORE_STM32_FAMILY=STM32U5`).
 
-| Template (core) | 2.0.0 | 3.0 no-sign | signing, Monocypher | signing, compact | signing, Monocypher + HASH | signing, compact + HASH |
+| Template (core) | 2.0.0 | 3.0 no-sign | Monocypher, software | + CRC unit | + HASH | + CRC unit + HASH |
 | --- | --- | --- | --- | --- | --- | --- |
-| `stm32g4_internal_basic` (M4) | 8 710 | 8 822 | 20 168 | 15 082 | no HASH | no HASH |
-| `stm32h5_internal_basic` (M33) | 8 642 | 8 754 | 20 000 | 14 822 | not measured | not measured |
-| `stm32u7_internal_basic` (M33) | 8 642 | 8 754 | 20 004 | 14 822 | not measured | not measured |
-| `stm32h7_internal_basic` (M7) | 8 730 | 8 842 | 20 232 | 15 082 | 20 680 | 15 530 |
-| `stm32h7_external_basic` (M7) | 15 798 | 15 926 | 27 320 | 22 170 | 27 768 | 22 618 |
+| `stm32g4_internal_basic` (M4) | 8 710 | 8 822 | 20 168 | 20 784 | no HASH | no HASH |
+| `stm32g4_external_basic` (M4) | | | 20 168 | 20 784 | no HASH | no HASH |
+| `stm32h5_internal_basic` (M33) | 8 642 | 8 754 | 20 000 | 20 608 | 20 416 | 21 024 |
+| `stm32h5_external_basic` (M33) | | | 20 000 | 20 608 | 20 416 | 21 024 |
+| `stm32h5_single_slot_external_stage` (M33) | | | 19 956 | 20 564 | 20 372 | 20 980 |
+| `stm32h7_internal_basic` (M7) | 8 730 | 8 842 | 20 232 | 20 848 | 20 744 | 21 296 |
+| `stm32h7_external_basic` (M7) | 15 798 | 15 926 | 27 320 | 27 936 | 27 768 | 28 384 |
+| `stm32u7_internal_basic` (M33) | 8 642 | 8 754 | 20 004 | 20 612 | 20 500 | 21 108 |
+| `stm32u7_external_basic` (M33) | | | 20 004 | 20 612 | 20 500 | 21 108 |
 
-(bytes; "+ HASH" links the STM32H735 HAL HASH driver through
-`LAUNCHCORE_SHA256_BACKEND=auto`, which costs about 450 bytes more than the
-software SHA-256 but hashes in hardware.)
+| Template | compact, software | + CRC unit | + CRC unit + HASH |
+| --- | --- | --- | --- |
+| `stm32g4_internal_basic` / `stm32g4_external_basic` | 15 082 | 15 634 | no HASH |
+| `stm32h5_internal_basic` | 14 822 | 15 430 | 15 846 |
+| `stm32h7_internal_basic` | 15 082 | 15 698 | 16 146 |
+| `stm32h7_external_basic` | 22 170 | 22 786 | 23 234 |
+| `stm32u7_internal_basic` | 14 822 | 15 430 | 15 930 |
+
+The CRC unit costs about 0.6 KiB (driver, save/restore for a shared unit,
+self-test); the HASH peripheral about 0.4-0.5 KiB with its HAL driver. Before
+this change the "+ HASH" builds were 20 360 (H5), 20 680 (H7 internal),
+27 768 (H7 external) and 20 452 (U7) bytes; the software builds are unchanged.
 
 | Ed25519 backend | Flash | Stack | One verification (instructions) | G4 @ 170 MHz | H5 @ 250 MHz | U5 @ 160 MHz | H7 @ 550 MHz |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -135,50 +153,78 @@ cycle times assume 1.2-1.6 cycles per instruction on M4/M33 and about 1 on
 M7, so read them as estimates. Choose `compact` only where flash is short:
 verification time is paid on every boot with `LAUNCHCORE_VERIFY_AT_BOOT`.
 
-Hashing the image on every boot (`LAUNCHCORE_VERIFY_AT_BOOT`, on by default):
+### Verify-at-boot time
 
-| | Software | Hardware |
+`LAUNCHCORE_VERIFY_AT_BOOT` (on by default) reads the image once and runs
+CRC-32 and SHA-256 over it, then checks one signature. QEMU counts
+instructions but cannot model the peripherals, so the hardware rows are
+analytic estimates from the reference manuals:
+
+| Per MiB of image | Software | Hardware |
 | --- | --- | --- |
-| SHA-256 | 56 instructions/byte: 0.35-0.45 s/MiB on G4, 0.1-0.15 s/MiB on H7 | HASH peripheral (H5, H7x3/H7x5/H730, U5): one 64-byte block per few dozen AHB cycles plus the CPU feeding it; a few ms per MiB (estimate) |
-| CRC-32 | 46 instructions/byte: 0.3-0.35 s/MiB on G4, 0.1 s/MiB on H7 | not used yet (the CRC unit could be; see below) |
+| CRC-32 | 46 instructions/byte: 0.3-0.35 s on G4, 0.2-0.25 s on H5, 0.3-0.4 s on U5, 0.1 s on H7 | CRC unit: one 32-bit word per 4 AHB cycles (1 cycle/byte), plus the CPU loop and a lock/save/restore window per call (about 0.25-0.5 cycle/byte with 256-byte validation chunks): 8-9 ms on G4 (170 MHz), 5-6 ms on H5 (250 MHz), 8-10 ms on U5 (160 MHz), 4.5-6 ms on H7 (AHB4 at 275 MHz) |
+| SHA-256 | 56 instructions/byte: 0.35-0.45 s on G4, 0.25-0.3 s on H5, 0.4-0.5 s on U5, 0.1-0.15 s on H7 | HASH: 66 AHB cycles per 64-byte block plus the CPU feeding 16 words through the HAL (about 2-3.3 cycles/byte): 10-14 ms on H5, 16-22 ms on U5, 7.5-9.5 ms on H7; no HASH on G4 and H723/H725 |
+| Reading the image | internal flash about 1-2 cycles/byte (G4 9-12 ms, H5 4-6 ms, U5 6-10 ms, H7 2-4 ms); external HyperFlash on H7 10-20 ms | same |
 
-So a 256 KiB G4 image costs about 0.2 s (Monocypher) or 0.75-0.85 s
-(compact) per boot, and a 1 MiB H7 image with the HASH peripheral about
-0.1 s plus the external-flash read time, most of it the software CRC-32.
+Estimated verify-at-boot time per template (Monocypher; images of 256 KiB on
+G4, 1 MiB elsewhere):
 
-LCRP revision 2 with provisioning adds about 2.3 KiB of code
-(`recovery_lcrp.c` 1.8 KiB, `provision.c` 1.0 KiB, `provision_install.c`
-0.5 KiB, minus what 2.0 had) and `LAUNCHCORE_PROVISION_MAX_SIZE` + 48 bytes of
-RAM in the LCRP instance.
+| Template | Before (software CRC-32) | With the CRC unit |
+| --- | --- | --- |
+| `stm32g4_*` (256 KiB, no HASH) | 0.18-0.22 s | 0.1-0.13 s (SHA-256 in software is now most of it) |
+| `stm32h5_*` with HASH | 0.23-0.28 s | 28-37 ms |
+| `stm32h5_*` without the HAL (software SHA-256) | 0.48-0.58 s | 0.27-0.33 s |
+| `stm32u7_*` (U5 part) with HASH | 0.37-0.44 s | 43-59 ms |
+| `stm32h7_internal_basic` (H735, HASH) | 0.11-0.12 s | 17-25 ms |
+| `stm32h7_external_basic` (H735, HASH, HyperFlash) | 0.12-0.14 s | 25-41 ms |
+| STM32H723/H725 boards (no HASH) | 0.21-0.27 s | 0.11-0.17 s |
+
+With the `compact` Ed25519 backend add its verification time from the table
+above instead of Monocypher's; it then dominates. The CRC unit's one-time
+self-test costs about 0.1 ms per boot.
 
 ### Hardware crypto per part
 
-From the register descriptions (SVD files) shipped with STM32CubeCLT 1.22:
+From the register descriptions (SVD files) and CMSIS device headers shipped
+with STM32CubeCLT 1.22 and the boards' drivers:
 
-| Part | HASH (SHA-256) | PKA (ECC) | AES/CRYP |
-| --- | --- | --- | --- |
-| STM32G474, G491 | no | no | no |
-| STM32H723 | no | no | no |
-| STM32H730, H735 (H7-Prototype, new RF board) | yes | no | yes |
-| STM32H523, H563 | yes | no | no |
-| STM32H533, H573 | yes | yes | yes |
-| STM32U575 | yes | yes | no |
-| STM32U585, U5A9 | yes | yes | yes |
+| Part | CRC unit (CRC-32) | HASH (SHA-256) | HASH SHA-512 | PKA (ECC) | AES/CRYP |
+| --- | --- | --- | --- | --- | --- |
+| STM32G474, G491 | yes | no | no | no | no |
+| STM32H723, H725 | yes | no | no | no | no |
+| STM32H730, H733, H735 (H7-Prototype, new RF board) | yes | yes | no | no | yes |
+| STM32H503 | yes | yes | no | no | no |
+| STM32H523, H563 | yes | yes | yes | no | no |
+| STM32H533, H573 | yes | yes | yes | yes | yes |
+| STM32U575 | yes | yes | no | yes | no |
+| STM32U585, U5A9 | yes | yes | no | yes | yes |
 
+- **CRC unit** is used automatically (`LAUNCHCORE_CRC32_BACKEND=auto`) on
+  firmware builds given the CMSIS (or HAL) headers: every family above has the
+  same unit, with a programmable polynomial and bit reversal, so it computes
+  exactly zlib's CRC-32. It is checked against the software CRC-32 before its
+  first use and on demand (`launchcore_crc32_self_test()`); see
+  [porting_guide.md](porting_guide.md#hardware-crc-32-stm32-crc-unit).
 - **HASH** is used automatically (`LAUNCHCORE_SHA256_BACKEND=auto`) on firmware
   builds that pass the STM32 HAL, when the part's device header defines it.
+- **SHA-512 on the HASH peripheral** exists only on the larger STM32H5 parts
+  (H523/H533/H563/H573: a four-bit HASH `ALGO` field; the H503, U5 and H7
+  HASH stop at SHA-256). It is not
+  used: Ed25519 hashes only R, A and the 56-112-byte signed message, two
+  SHA-512 blocks (a few thousand cycles, under 0.5 % of a Monocypher
+  verification and less of a compact one), and using it would mean replacing
+  Monocypher's internal SHA-512 with H5-only code that shares the HASH
+  peripheral with the SHA-256 backend.
 - **PKA** accelerates ECDSA over short-Weierstrass curves such as NIST P-256,
   not Ed25519 (an Edwards curve). Using it would mean a second signature
   algorithm (P-256 keys and signatures for PKA boards, Ed25519 elsewhere),
   and none of the current or planned boards has a PKA (G4, H735). It is not
   implemented; it would save about 10 KiB only on H533/H573/U5 boards.
-- **CRC unit**: every STM32 has one that can compute the IEEE CRC-32 LaunchCore
-  uses; wiring it in would remove the largest remaining software cost of
-  verify-at-boot on H7. Not done in this release.
 
 ### Fitting a signing bootloader on G4 boards
 
-The G4 has neither HASH nor PKA, so its signing bootloader is software only:
+The G4 has neither HASH nor PKA, so its signing bootloader hashes and
+verifies in software (its CRC-32 can use the CRC unit, for about 0.6 KiB):
 
 | Board | Region today | Used today (2.x) | Monocypher signing (+11.3 KiB) | compact signing (+6.3 KiB) |
 | --- | --- | --- | --- | --- |
@@ -232,6 +278,17 @@ crafted header. A failing hash makes `launchcore_public_key_id()` return 0,
 which matches no key. The backend serialises users through
 `launchcore_sha256_lock()`/`launchcore_sha256_unlock()` (see
 `docs/porting_guide.md`).
+
+## CRC-32 backends
+
+CRC-32 is an integrity check against corruption (flash, transfer), not a
+security boundary: images are authenticated by SHA-256 and Ed25519. The
+software (`crc32.c`) and CRC-unit (`crc32_stm32.c`) backends return identical
+values; the CRC-unit backend checks the unit against the software CRC-32
+before using it and falls back to software if they disagree. SHA-256 and the
+signature are checked independently of the CRC, so even a unit that failed
+after its self-test could at worst make a good image fail its CRC check, never
+make a modified image pass.
 
 ## HMAC-SHA256 (removed in 3.0)
 

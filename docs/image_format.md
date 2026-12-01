@@ -10,6 +10,17 @@ size is also the vector table's offset in the slot. Packaging defaults to a
 `0x200`-byte header (`0x400` with `--cpu cortex-m7` or `--cpu cortex-m33`);
 boards with a stricter requirement pass it with `--header-size`.
 
+## Checksums
+
+Every CRC32 field (`image_crc32`, `header_crc32`, metadata, persistent-store
+records, bundles, delta headers, provisioning records, boot info and LCRP
+frames) is the CRC-32 that Python's `zlib.crc32()` computes: polynomial
+0x04C11DB7, reflected input and output, initial value and final XOR
+0xFFFFFFFF (check value 0xCBF43926 for `"123456789"`). The host tools use
+`zlib.crc32()`; the bootloader and application use `launchcore_crc32()` in
+software (`crc32.c`) or on the STM32 CRC unit (`crc32_stm32.c`), with
+bit-identical results ([porting guide](porting_guide.md#hardware-crc-32-stm32-crc-unit)).
+
 ## Header size and VTOR alignment
 
 VTOR requires the vector table to be aligned to its size rounded up to a power

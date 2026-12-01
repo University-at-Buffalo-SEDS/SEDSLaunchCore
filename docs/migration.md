@@ -43,6 +43,15 @@ no mixed 2.x/3.0 operation is supported).
 6. **Flash through the bootloader** with `tools/launchcore_flash.py` and a
    board profile ([flashing.md](flashing.md)), or keep a board script and
    call `launchcore_recover.py` with `--provision`.
+7. **Use the hashing hardware** (recommended; verify-at-boot reads and checks
+   the whole image on every boot): in the bootloader and the application,
+   replace `crc32.c` with `crc32_stm32.c` (every G4/H5/H7/U5; CMSIS header
+   only) and, on parts with HASH (H5, H730/H733/H735, U5), `sha256.c` or a
+   board `sha256_hardware.c` with `sha256_stm32_hal.c`. Boards using
+   LaunchCore's CMake get both from the `auto` backends; boards listing
+   sources use `launchcore_select_crc32_backend()` and
+   `launchcore_select_sha256_backend()`
+   ([porting_guide.md](porting_guide.md#hardware-crc-32-stm32-crc-unit)).
 
 ## Behaviour changes
 

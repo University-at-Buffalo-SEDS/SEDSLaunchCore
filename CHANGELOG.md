@@ -33,6 +33,11 @@ host tools move together; see [docs/migration.md](docs/migration.md).
 - `build.py flash --tool launchcore` takes `--profile`.
 - `LAUNCHCORE_SHA256_BACKEND` defaults to `auto` (the HASH peripheral on
   firmware builds given the HAL, when the part has one).
+- `LAUNCHCORE_CRC32_BACKEND` defaults to `auto`: firmware builds given the
+  CMSIS (or HAL) include directories and the part macro compile
+  `crc32_stm32.c` (the CRC unit) instead of `crc32.c`. Board CMake that lists
+  core sources swaps `crc32.c` for `crc32_stm32.c` in the bootloader and the
+  application (`launchcore_select_crc32_backend()`).
 
 ### Added
 
@@ -80,8 +85,31 @@ host tools move together; see [docs/migration.md](docs/migration.md).
 - `tools/launchcore_venv.py` and pinned `tools/requirements.txt`: tools create
   `.venv` (uv when available) and install their packages on first use.
 - `stm32h7_external_basic`: provisioning region (sector 6) and device UID.
-- Docs: security model (including hardware crypto per part and how G4 boards
-  fit a signing bootloader), key management (one team-wide key by default;
+- Hardware CRC-32 (`crc32_stm32.c`, `launchcore/crc32_stm32.h`) on the STM32
+  CRC unit of every G4, H5, H7 and U5, register level (CMSIS header only):
+  bit-identical to zlib's CRC-32 for any alignment, length and split, about
+  50 times faster than the software loop, which removes most of the
+  verify-at-boot time on H5/H7/U5 (for example 1 MiB on an H735: about
+  0.11 s to about 20 ms). It borrows the unit per call between
+  `launchcore_crc32_lock()`/`unlock()` (weak; default masks interrupts) and
+  saves and restores the unit's state, so applications that use the CRC unit
+  themselves keep working. It self-tests against the software CRC-32 before
+  first use and falls back to software on a mismatch;
+  `launchcore_crc32_self_test()` and `launchcore_crc32_hardware_active()` for
+  board test commands (also in `crc32.c`). About 0.6 KiB of flash.
+- CMake: `LAUNCHCORE_CRC32_BACKEND`, `LAUNCHCORE_STM32_CMSIS_INCLUDE_DIRS`,
+  `LAUNCHCORE_STM32_DEVICE`, and `LAUNCHCORE_STM32_FAMILY` (the device header
+  family checked by both `auto` choices, e.g. `STM32U5` for the `stm32u7_*`
+  templates); `launchcore_select_crc32_backend()` and
+  `LAUNCHCORE_CRC32_SOFTWARE_SOURCE`/`LAUNCHCORE_CRC32_STM32_SOURCE` for board
+  CMake.
+- The HASH SHA-256 backend passes runs of whole blocks from word-aligned
+  buffers to the HAL in one call instead of one call per 64-byte block, and
+  the validation chunk buffers are word aligned.
+- Docs: security model (including hardware crypto per part, bootloader sizes
+  with the CRC unit and HASH, verify-at-boot time estimates per template, why
+  the H5's SHA-512 is not used for Ed25519, and how G4 boards fit a signing
+  bootloader), key management (one team-wide key by default;
   revocation as the rollback mitigation, no anti-rollback counter),
   provisioning, flashing; porting guide sections for signing, provisioning,
   STM32H735 boards and external-memory flashing.
@@ -89,7 +117,10 @@ host tools move together; see [docs/migration.md](docs/migration.md).
   install and boot path, key rotation, boot fallback, no-sign policy,
   provisioning on both builds, LCRP revision 2 over pipes, external-flash
   flashing on the H7 route table, key files, signing tools cross-checked by
-  the C verifier, flash tool, venv bootstrap.
+  the C verifier, flash tool, venv bootstrap; the CRC-unit backend against a
+  register-level model of the unit (known answers, random data at every
+  alignment and split, state restore, locking, self-test fallback) and the
+  signing and LCRP golden tests on it.
 
 ## 2.0.0
 
