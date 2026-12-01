@@ -78,8 +78,22 @@ typedef enum {
  * signature field (offset 0..95). */
 #define LAUNCHCORE_IMAGE_SIGNED_HEADER_SIZE 96u
 
+/* CRC-32 as zlib.crc32() computes it (IEEE 802.3: polynomial 0x04C11DB7,
+ * reflected input and output, init and xor-out 0xFFFFFFFF). update() takes the
+ * previous result (0 to start) and streams: update(update(0, a), b) equals
+ * crc32(a || b). Backends: crc32.c (software) or crc32_stm32.c (STM32 CRC
+ * unit, launchcore/crc32_stm32.h); both give identical results. */
+#define LAUNCHCORE_CRC32_CHECK_VALUE 0xCBF43926u /* CRC-32 of "123456789" */
 uint32_t launchcore_crc32(const void *data, size_t len);
 uint32_t launchcore_crc32_update(uint32_t crc, const void *data, size_t len);
+/* Checks the backend against known answers. The hardware backend compares the
+ * CRC unit with the software CRC-32 on test vectors (all alignments, split
+ * inputs), uses the unit only while it passes and falls back to software
+ * otherwise; it also runs this once before its first use. Board self-test or
+ * test commands may call it at any time. */
+bool launchcore_crc32_self_test(void);
+/* True when CRC-32 currently runs on the CRC unit (always false for crc32.c). */
+bool launchcore_crc32_hardware_active(void);
 void launchcore_sha256_init(launchcore_sha256_ctx_t *ctx);
 void launchcore_sha256_update(launchcore_sha256_ctx_t *ctx, const void *data, size_t len);
 /* Every backend reports failure explicitly: false means the digest is not

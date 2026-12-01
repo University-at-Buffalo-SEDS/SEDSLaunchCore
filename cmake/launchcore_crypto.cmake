@@ -1,10 +1,14 @@
-# LaunchCore crypto sources and helpers. Included by cmake/launchcore_stm32.cmake
+# LaunchCore crypto and checksum sources and helpers. Included by cmake/launchcore_stm32.cmake
 # and the top-level CMakeLists.txt; boards with their own CMake can include it
 # directly.
 #
 #   LAUNCHCORE_SHA256_SOFTWARE_SOURCE   default software SHA-256 (sha256.c)
 #   LAUNCHCORE_SHA256_STM32_HAL_SOURCE  STM32 HASH-peripheral SHA-256; use it
 #                                       *instead of* sha256.c
+#   LAUNCHCORE_CRC32_SOFTWARE_SOURCE    default software CRC-32 (crc32.c)
+#   LAUNCHCORE_CRC32_STM32_SOURCE       STM32 CRC-unit CRC-32 (crc32_stm32.c,
+#                                       CMSIS device header only); use it
+#                                       *instead of* crc32.c
 #   LAUNCHCORE_SIGNING_POLICY_SOURCE    signing_policy.c: signing mode, message
 #                                       layouts, flags-only image check. The
 #                                       bootloader and the application compile it.
@@ -43,8 +47,20 @@
 #       directories and HAL sources are given and the device header of the
 #       part named by DEFINITIONS (e.g. STM32H735xx) defines the HASH
 #       peripheral; software otherwise. Parts with HASH include STM32H730/H733/
-#       H735 (not H723/H725), every STM32H5 except H503, STM32U5 and U3; STM32G4
-#       has none.
+#       H735 (not H723/H725), every STM32H5 (H503 included), STM32U5 and U3;
+#       STM32G4 has none.
+#
+#   launchcore_select_crc32_backend(OUT <var> FAMILY <STM32H7|...>
+#                                   INCLUDE_DIRS <dirs> DEFINITIONS <defs>
+#                                   [SOURCE_VAR <var>])
+#       "auto" CRC-32 choice: stm32 (the CRC unit, crc32_stm32.c) when the
+#       CMSIS device header of the part named by DEFINITIONS (found in
+#       INCLUDE_DIRS: the CMSIS device and core directories, or the HAL ones,
+#       which contain them) defines the CRC unit with a programmable
+#       polynomial and input/output reversal; software otherwise. Every
+#       STM32G4, H5, H7 and U5 has it. SOURCE_VAR receives the matching
+#       source file (LAUNCHCORE_CRC32_STM32_SOURCE or
+#       LAUNCHCORE_CRC32_SOFTWARE_SOURCE).
 #
 #   launchcore_report_no_sign(<what>)
 #       Prints the no-sign banner; call it when a board builds with
@@ -54,6 +70,8 @@ include_guard(GLOBAL)
 get_filename_component(_LAUNCHCORE_CRYPTO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(LAUNCHCORE_SHA256_SOFTWARE_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/sha256.c")
 set(LAUNCHCORE_SHA256_STM32_HAL_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/sha256_stm32_hal.c")
+set(LAUNCHCORE_CRC32_SOFTWARE_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/crc32.c")
+set(LAUNCHCORE_CRC32_STM32_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/crc32_stm32.c")
 set(LAUNCHCORE_SIGNING_POLICY_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/signing_policy.c")
 set(LAUNCHCORE_SIGNING_AUTH_SOURCE "${_LAUNCHCORE_CRYPTO_ROOT}/bootloader/src/signing_auth.c")
 set(LAUNCHCORE_MONOCYPHER_INCLUDE_DIR "${_LAUNCHCORE_CRYPTO_ROOT}/third_party/monocypher")
@@ -218,6 +236,43 @@ int main(void) { return 0; }" ${cache_var})
   endif()
   message(STATUS "LaunchCore SHA-256: ${result} (${why})")
   set(${ARG_OUT} ${result} PARENT_SCOPE)
+endfunction()
+
+function(launchcore_select_crc32_backend)
+  cmake_parse_arguments(ARG "" "OUT;FAMILY;SOURCE_VAR" "INCLUDE_DIRS;DEFINITIONS" ${ARGN})
+  set(result software)
+  set(why "no CMSIS include directories given")
+  if(ARG_INCLUDE_DIRS AND ARG_FAMILY)
+    string(TOLOWER "${ARG_FAMILY}" family)
+    include(CheckCSourceCompiles)
+    set(CMAKE_REQUIRED_INCLUDES ${ARG_INCLUDE_DIRS})
+    set(CMAKE_REQUIRED_DEFINITIONS)
+    foreach(def IN LISTS ARG_DEFINITIONS)
+      list(APPEND CMAKE_REQUIRED_DEFINITIONS "-D${def}")
+    endforeach()
+    set(CMAKE_REQUIRED_QUIET ON)
+    string(MAKE_C_IDENTIFIER "LAUNCHCORE_HAS_CRC_UNIT_${family}_${ARG_DEFINITIONS}" cache_var)
+    check_c_source_compiles("#include \"${family}xx.h\"
+#if !defined(CRC) || !defined(CRC_POL_POL) || !defined(CRC_CR_REV_IN) || !defined(CRC_CR_REV_OUT)
+#error no CRC unit with a programmable polynomial
+#endif
+int main(void) { return 0; }" ${cache_var})
+    if(${cache_var})
+      set(result stm32)
+      set(why "the part's CRC unit")
+    else()
+      set(why "${ARG_FAMILY} part without a usable CRC unit (or CMSIS header not found)")
+    endif()
+  endif()
+  message(STATUS "LaunchCore CRC-32: ${result} (${why})")
+  set(${ARG_OUT} ${result} PARENT_SCOPE)
+  if(ARG_SOURCE_VAR)
+    if(result STREQUAL "stm32")
+      set(${ARG_SOURCE_VAR} "${LAUNCHCORE_CRC32_STM32_SOURCE}" PARENT_SCOPE)
+    else()
+      set(${ARG_SOURCE_VAR} "${LAUNCHCORE_CRC32_SOFTWARE_SOURCE}" PARENT_SCOPE)
+    endif()
+  endif()
 endfunction()
 
 function(launchcore_report_no_sign what)

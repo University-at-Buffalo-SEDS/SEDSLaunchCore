@@ -19,13 +19,35 @@ set_property(CACHE LAUNCHCORE_SHA256_BACKEND PROPERTY STRINGS auto software stm3
 set(LAUNCHCORE_STM32_HAL_INCLUDE_DIRS "" CACHE STRING "STM32 HAL/CMSIS include directories for LAUNCHCORE_SHA256_BACKEND=stm32_hal")
 set(LAUNCHCORE_STM32_HAL_SOURCES "" CACHE STRING "STM32 HAL sources (HASH driver and its dependencies) for LAUNCHCORE_SHA256_BACKEND=stm32_hal")
 set(LAUNCHCORE_STM32_HAL_DEFINITIONS "" CACHE STRING "Compile definitions for the STM32 HAL, e.g. STM32H563xx;USE_HAL_DRIVER")
+set(LAUNCHCORE_STM32_CMSIS_INCLUDE_DIRS "" CACHE STRING
+    "CMSIS device and core include directories (hardware CRC-32; the HAL directories serve as well)")
+set(LAUNCHCORE_STM32_DEVICE "" CACHE STRING "CMSIS part macro for hardware selection, e.g. STM32H735xx")
+set(LAUNCHCORE_STM32_FAMILY "" CACHE STRING
+    "STM32 family whose device header (stm32<family>xx.h) is checked, e.g. STM32H7; default from LAUNCHCORE_BOARD")
+set(_launchcore_family "${LAUNCHCORE_STM32_FAMILY}")
+if(_launchcore_family STREQUAL "")
+  string(REGEX MATCH "^stm32[a-z][0-9]" _launchcore_family "${LAUNCHCORE_BOARD}")
+endif()
+string(TOUPPER "${_launchcore_family}" _launchcore_family)
+set(_launchcore_stm32_definitions ${LAUNCHCORE_STM32_DEVICE} ${LAUNCHCORE_STM32_HAL_DEFINITIONS})
+set(_launchcore_cmsis_include_dirs ${LAUNCHCORE_STM32_CMSIS_INCLUDE_DIRS} ${LAUNCHCORE_STM32_HAL_INCLUDE_DIRS})
+# The stm32h7_external_basic template's own CMSIS options count as well.
+if(LAUNCHCORE_STM32H7_CMSIS_INCLUDE_DIRS)
+  list(APPEND _launchcore_cmsis_include_dirs ${LAUNCHCORE_STM32H7_CMSIS_INCLUDE_DIRS})
+  if(NOT LAUNCHCORE_STM32_DEVICE AND NOT LAUNCHCORE_STM32_HAL_DEFINITIONS)
+    if(DEFINED LAUNCHCORE_STM32H7_DEVICE)
+      list(APPEND _launchcore_stm32_definitions ${LAUNCHCORE_STM32H7_DEVICE})
+    else()
+      list(APPEND _launchcore_stm32_definitions STM32H735xx)
+    endif()
+  endif()
+endif()
+list(REMOVE_DUPLICATES _launchcore_stm32_definitions)
 set(_launchcore_sha256_backend "${LAUNCHCORE_SHA256_BACKEND}")
 if(_launchcore_sha256_backend STREQUAL "auto")
   if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
-    string(REGEX MATCH "^stm32[a-z][0-9]" _launchcore_family "${LAUNCHCORE_BOARD}")
-    string(TOUPPER "${_launchcore_family}" _launchcore_family)
     launchcore_select_sha256_backend(OUT _launchcore_sha256_backend FAMILY "${_launchcore_family}"
-      INCLUDE_DIRS ${LAUNCHCORE_STM32_HAL_INCLUDE_DIRS} DEFINITIONS ${LAUNCHCORE_STM32_HAL_DEFINITIONS}
+      INCLUDE_DIRS ${LAUNCHCORE_STM32_HAL_INCLUDE_DIRS} DEFINITIONS ${_launchcore_stm32_definitions}
       SOURCES ${LAUNCHCORE_STM32_HAL_SOURCES})
   else()
     set(_launchcore_sha256_backend software)
@@ -40,6 +62,34 @@ elseif(_launchcore_sha256_backend STREQUAL "stm32_hal")
   set(_launchcore_sha256_source ${LAUNCHCORE_SHA256_STM32_HAL_SOURCE} ${LAUNCHCORE_STM32_HAL_SOURCES})
 else()
   message(FATAL_ERROR "LAUNCHCORE_SHA256_BACKEND must be auto, software or stm32_hal (got '${LAUNCHCORE_SHA256_BACKEND}')")
+endif()
+
+# CRC-32 (image, header, metadata, persistent store and LCRP checksums).
+# stm32 uses the STM32 CRC unit (bootloader/src/crc32_stm32.c, register level:
+# only the CMSIS device header is needed). auto (default): the CRC unit on
+# firmware builds given the CMSIS (or HAL) include directories and the part
+# macro, software otherwise.
+set(LAUNCHCORE_CRC32_BACKEND "auto" CACHE STRING "CRC-32 implementation: auto, software or stm32")
+set_property(CACHE LAUNCHCORE_CRC32_BACKEND PROPERTY STRINGS auto software stm32)
+set(_launchcore_crc32_backend "${LAUNCHCORE_CRC32_BACKEND}")
+if(_launchcore_crc32_backend STREQUAL "auto")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    launchcore_select_crc32_backend(OUT _launchcore_crc32_backend FAMILY "${_launchcore_family}"
+      INCLUDE_DIRS ${_launchcore_cmsis_include_dirs} DEFINITIONS ${_launchcore_stm32_definitions})
+  else()
+    set(_launchcore_crc32_backend software)
+  endif()
+endif()
+if(_launchcore_crc32_backend STREQUAL "software")
+  set(_launchcore_crc32_source ${LAUNCHCORE_CRC32_SOFTWARE_SOURCE})
+elseif(_launchcore_crc32_backend STREQUAL "stm32")
+  if(NOT _launchcore_cmsis_include_dirs)
+    message(FATAL_ERROR "LAUNCHCORE_CRC32_BACKEND=stm32 requires LAUNCHCORE_STM32_CMSIS_INCLUDE_DIRS "
+                        "(or LAUNCHCORE_STM32_HAL_INCLUDE_DIRS) and LAUNCHCORE_STM32_DEVICE")
+  endif()
+  set(_launchcore_crc32_source ${LAUNCHCORE_CRC32_STM32_SOURCE})
+else()
+  message(FATAL_ERROR "LAUNCHCORE_CRC32_BACKEND must be auto, software or stm32 (got '${LAUNCHCORE_CRC32_BACKEND}')")
 endif()
 
 # Signatures (docs/security_model.md). ON (default): the bootloader accepts
@@ -76,7 +126,7 @@ set(LAUNCHCORE_CORE_SOURCES
   bootloader/src/bootloader_update.c
   bootloader/src/bundle.c
   bootloader/src/delta.c
-  bootloader/src/crc32.c
+  ${_launchcore_crc32_source}
   bootloader/src/image_validate.c
   bootloader/src/metadata.c
   bootloader/src/persist.c
@@ -106,6 +156,10 @@ foreach(_launchcore_variant core core_signed core_signed_compact)
   if(_launchcore_sha256_backend STREQUAL "stm32_hal")
     target_include_directories(launchcore_${_launchcore_variant} PUBLIC ${LAUNCHCORE_STM32_HAL_INCLUDE_DIRS})
     target_compile_definitions(launchcore_${_launchcore_variant} PUBLIC ${LAUNCHCORE_STM32_HAL_DEFINITIONS})
+  endif()
+  if(_launchcore_crc32_backend STREQUAL "stm32")
+    target_include_directories(launchcore_${_launchcore_variant} PRIVATE ${_launchcore_cmsis_include_dirs})
+    target_compile_definitions(launchcore_${_launchcore_variant} PRIVATE ${_launchcore_stm32_definitions})
   endif()
   # Host builds keep the RAM mock as the default storage driver for tests and
   # examples. Firmware builds never link it: a board registers its own driver,
@@ -383,6 +437,50 @@ if(BUILD_TESTING)
     add_test(NAME sha256_stm32_hal_${_variant} COMMAND ${_target})
   endforeach()
 
+  # STM32 CRC-unit CRC-32 against a register-level model of the unit, with
+  # the clock bit of the G4/H5/U5 (AHB1ENR) and of the H7 (AHB4ENR).
+  set(_launchcore_fake_crc tests/fixtures/fake_stm32_crc)
+  foreach(_variant ahb1 h7)
+    set(_target test_crc32_stm32_${_variant})
+    add_executable(${_target} tests/unit/test_crc32_stm32.c bootloader/src/crc32_stm32.c
+      ${_launchcore_fake_crc}/stm32_crc_mock.c)
+    target_include_directories(${_target} PRIVATE bootloader/include ${_launchcore_fake_crc})
+    target_compile_definitions(${_target} PRIVATE LAUNCHCORE_STM32_DEVICE_HEADER="stm32_crc_mock.h")
+    if(_variant STREQUAL "h7")
+      target_compile_definitions(${_target} PRIVATE FAKE_CRC_H7=1)
+    endif()
+    add_test(NAME crc32_stm32_${_variant} COMMAND ${_target})
+  endforeach()
+  # The signing, boot, install and LCRP paths with every CRC-32 on the
+  # modelled unit: core libraries built with crc32_stm32.c.
+  set(_launchcore_hwcrc_core_sources ${LAUNCHCORE_CORE_SOURCES})
+  list(REMOVE_ITEM _launchcore_hwcrc_core_sources ${_launchcore_crc32_source})
+  foreach(_variant core_hwcrc core_signed_hwcrc)
+    add_library(launchcore_${_variant} STATIC ${_launchcore_hwcrc_core_sources} bootloader/src/storage_mock.c
+      bootloader/src/crc32_stm32.c ${_launchcore_fake_crc}/stm32_crc_mock.c)
+    target_include_directories(launchcore_${_variant} PUBLIC bootloader/include ${_launchcore_fake_crc})
+    target_compile_definitions(launchcore_${_variant} PRIVATE
+      LAUNCHCORE_STM32_DEVICE_HEADER="stm32_crc_mock.h" LAUNCHCORE_STORAGE_MOCK_FALLBACK)
+  endforeach()
+  target_compile_definitions(launchcore_core_hwcrc PUBLIC LAUNCHCORE_SIGNING=0)
+  launchcore_add_ed25519_backend(launchcore_core_signed_hwcrc monocypher)
+  target_include_directories(launchcore_core_signed_hwcrc PUBLIC "${LAUNCHCORE_MONOCYPHER_INCLUDE_DIR}")
+  target_compile_definitions(launchcore_core_signed_hwcrc PUBLIC LAUNCHCORE_SIGNING=1)
+  add_library(launchcore_update_lib_signed_hwcrc STATIC ${LAUNCHCORE_UPDATE_LIB_SOURCES})
+  target_include_directories(launchcore_update_lib_signed_hwcrc PUBLIC update_lib/include bootloader/include)
+  target_link_libraries(launchcore_update_lib_signed_hwcrc PUBLIC launchcore_core_signed_hwcrc)
+  add_executable(test_signing_hwcrc tests/unit/test_signing.c tests/fixtures/bootloader_main.c)
+  target_compile_definitions(test_signing_hwcrc PRIVATE LAUNCHCORE_TEST_HWCRC=1)
+  target_link_libraries(test_signing_hwcrc PRIVATE launchcore_update_lib_signed_hwcrc)
+  add_test(NAME signing_hwcrc COMMAND test_signing_hwcrc)
+  # LCRP against the golden exchanges (CRCs from Python's zlib).
+  add_executable(test_recovery_lcrp_hwcrc tests/unit/test_recovery_lcrp.c
+    bootloader/src/recovery_lcrp.c bootloader/src/recovery.c)
+  target_link_libraries(test_recovery_lcrp_hwcrc PRIVATE launchcore_core_hwcrc)
+  target_compile_definitions(test_recovery_lcrp_hwcrc PRIVATE LAUNCHCORE_RECOVERY_LCRP=1)
+  add_test(NAME recovery_lcrp_hwcrc
+    COMMAND test_recovery_lcrp_hwcrc "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/lcrp_golden.txt")
+
   # Core callers always finish a SHA-256 context, so the hardware backend's
   # lock is released on storage errors and CRC mismatches too.
   add_executable(test_sha256_context_release tests/unit/test_sha256_context_release.c
@@ -509,7 +607,8 @@ if(BUILD_TESTING)
       test_ed25519 test_ed25519_compact test_signing test_signing_compact test_signing_nosign test_provision_nosign test_provision_signing
       test_lcrp_external_flash
       test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word
-      test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed)
+      test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed
+      test_crc32_stm32_ahb1 test_crc32_stm32_h7 test_signing_hwcrc test_recovery_lcrp_hwcrc)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
     if(MSVC)
       target_compile_options(${_launchcore_test} PRIVATE /UNDEBUG)

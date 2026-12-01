@@ -46,6 +46,15 @@
 #define LAUNCHCORE_SHA256_BOARD_LOCK_COMPAT 0
 #endif
 
+/* --- Optional STM32 CRC-unit CRC-32 backend (bootloader/src/crc32_stm32.c).
+ * Unused by the default software backend (crc32.c). */
+
+/* Most bytes fed to the CRC unit per lock/unlock (interrupts are masked for
+ * that long with the default lock): about one AHB cycle per byte. */
+#ifndef LAUNCHCORE_CRC32_STM32_CHUNK
+#define LAUNCHCORE_CRC32_STM32_CHUNK 1024u
+#endif
+
 /* --- Signatures (docs/security_model.md).
  *
  * 1 (default): Ed25519. The bootloader accepts only application images,

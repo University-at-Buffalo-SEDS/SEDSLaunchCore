@@ -20,6 +20,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#if LAUNCHCORE_TEST_HWCRC
+#include "stm32_crc_mock.h" /* every CRC-32 on the modelled STM32 CRC unit */
+#endif
 
 #define HEADER_SIZE 0x200u
 #define PAYLOAD_SIZE 700u
@@ -446,6 +449,12 @@ static void test_boot_fallback(void)
 
 int main(void)
 {
+#if LAUNCHCORE_TEST_HWCRC
+    fake_crc_power_on_reset();
+    fake_crc.require_lock = true;
+    assert(launchcore_crc32("123456789", 9u) == LAUNCHCORE_CRC32_CHECK_VALUE);
+    assert(launchcore_crc32_hardware_active());
+#endif
     assert(launchcore_signing_mode() == LAUNCHCORE_SIGNING_MODE_ED25519);
     /* Application-side bundle pre-check (bundle_update.c). */
     assert(launchcore_bootloader_signature_size_ok(64u) && !launchcore_bootloader_signature_size_ok(0u));
@@ -464,6 +473,11 @@ int main(void)
     test_bootloader_bundles();
     test_key_rotation();
     test_boot_fallback();
+#if LAUNCHCORE_TEST_HWCRC
+    assert(launchcore_crc32_hardware_active() && fake_crc.writes32 > 10000u);
+    assert(fake_crc.errors_no_clock == 0u && fake_crc.errors_unlocked == 0u &&
+           fake_crc.errors_undocumented == 0u && fake_crc.lock_depth == 0u);
+#endif
     puts("signing: ok");
     return 0;
 }

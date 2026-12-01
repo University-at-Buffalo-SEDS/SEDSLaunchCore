@@ -6,7 +6,8 @@
 #   -DLAUNCHCORE_STM32H7_DEVICE=STM32H735xx   (default)
 #
 # Otherwise (host builds, or no CMSIS) the same flow builds against the null
-# HyperBus port and internal-flash ops.
+# HyperBus port and internal-flash ops. The same CMSIS directories also select
+# the CRC-unit CRC-32 (LAUNCHCORE_CRC32_BACKEND=auto in the top-level CMake).
 set(LAUNCHCORE_STM32H7_CMSIS_INCLUDE_DIRS "" CACHE STRING
     "CMSIS include directories (device + core) for the STM32H7 template's register-level drivers")
 set(LAUNCHCORE_STM32H7_DEVICE "STM32H735xx" CACHE STRING
