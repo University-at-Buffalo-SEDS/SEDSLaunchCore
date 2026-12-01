@@ -184,8 +184,19 @@ def execute(p: Plan, script: Path, argv: Sequence[str], *, run: Callable = subpr
                                          "move it away or set LAUNCHCORE_VENV")
                 shutil.rmtree(venv)
             _log(f"creating {venv} with {'uv' if p.uv else sys.executable + ' -m venv'}")
-            for cmd in create_commands(venv, p.uv):
-                run(cmd, check=True)
+            try:
+                for cmd in create_commands(venv, p.uv):
+                    run(cmd, check=True)
+            except (OSError, subprocess.CalledProcessError) as error:
+                if not p.uv:
+                    raise
+                # uv could not make it (for example its cache is not writable):
+                # the standard library can. Clear only a venv uv left behind.
+                _log(f"uv venv failed ({error}); creating it with {sys.executable} -m venv")
+                if venv.is_dir() and not venv.is_symlink() and ((venv / "pyvenv.cfg").is_file() or not any(venv.iterdir())):
+                    shutil.rmtree(venv)
+                for cmd in create_commands(venv, None):
+                    run(cmd, check=True)
         if "install" in p.actions:
             _log(f"installing {requirements.name} with {'uv' if p.uv else 'pip'}")
             _install(venv, p.uv, requirements, run)

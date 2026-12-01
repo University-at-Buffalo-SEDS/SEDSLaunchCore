@@ -185,3 +185,24 @@ def test_all_install_attempts_failing_is_one_clear_error(tmp_path: Path, require
     with pytest.raises(lv.BootstrapError, match="uv cache clean"):
         lv.execute(p, Path("/x/tool.py"), [], run=run, execv=lambda *a: None, requirements=requirements)
     assert not (venv / lv.STAMP_NAME).exists()
+
+
+def test_uv_venv_failure_falls_back_to_stdlib_venv(tmp_path: Path, requirements: Path) -> None:
+    venv = tmp_path / "venv"
+    p = lv.Plan(("create", "install", "reexec"), "/bin/uv", venv)
+    calls = []
+
+    def run(cmd, check):
+        calls.append(cmd)
+        if cmd[0] == "/bin/uv":
+            raise subprocess.CalledProcessError(2, cmd)
+        if cmd[1:3] == ["-m", "venv"]:
+            lv.venv_python(venv).parent.mkdir(parents=True)
+            (venv / "pyvenv.cfg").write_text("home = /usr\n")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    lv.execute(p, Path("/x/tool.py"), [], run=run, execv=lambda *a: None, requirements=requirements)
+    assert calls[1] == [sys.executable, "-m", "venv", str(venv)]
+    py = str(lv.venv_python(venv))
+    assert [py, "-m", "ensurepip", "--upgrade"] in calls
+    assert (venv / lv.STAMP_NAME).exists()
