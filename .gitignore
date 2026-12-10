@@ -10,3 +10,32 @@ __pycache__/
 .pytest_cache/
 *.key
 .venv/
+
+# Operating system metadata
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+.fseventsd
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini
+$RECYCLE.BIN/
+.directory
+.Trash-*
+.nfs*
+
+# Editor files and backups
+*.iml
+*.swp
+*.swo
+*~
+
+# Build output and caches
+/build/
+/cmake-build*/
+*.py[cod]
+.ruff_cache/
+.mypy_cache/
+*.log
