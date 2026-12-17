@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 3.2.0
+
+Additive and off by default: a board that does not use the new option builds
+the same image as with 3.1.0, and 3.1.0 and 3.2.0 parts work together.
+
 - `FAST_FUNCTIONS` in `launchcore_generate_slot_linker_scripts()` runs functions
   from ITCM by name, without touching their source: generated interrupt handlers
   and the HAL functions behind a DMA transfer (`docs/fast_functions.md`).
