@@ -78,6 +78,42 @@ The H7 Prototype uses the macros in its own firmware: `process_half()` in
 `App/Src/capture.c` packs every ADC sample in an interrupt, and `link_crc32()`
 in `App/Src/link_framing.c` checks every frame from the USB host.
 
+## Interrupt handlers and DMA callbacks
+
+`LAUNCHCORE_FAST` works on an interrupt handler like on any other function. The
+vector table then points at the copy in ITCM:
+
+```c
+LAUNCHCORE_FAST void TIM3_IRQHandler(void)
+{
+    TIM3->SR = 0u;
+    control_step(read_error());
+}
+```
+
+Usually more than one function runs before yours. A DMA transfer that ends goes
+through the generated handler, `HAL_DMA_IRQHandler()` and the peripheral's HAL
+callback, and all of those stay in the slot. You do not have to edit them. List
+them by name in `launchcore_generate_slot_linker_scripts()`:
+
+```cmake
+FAST_FUNCTIONS
+  DMA1_Stream0_IRQHandler HAL_DMA_IRQHandler    # interrupt entry
+  ADC_DMAHalfConvCplt ADC_DMAConvCplt           # HAL, static functions too
+  HAL_ADC_ConvHalfCpltCallback HAL_ADC_ConvCpltCallback
+```
+
+- The code must be compiled with `-ffunction-sections`, as CubeMX projects are.
+  It also works with link time optimisation.
+- The link stops if a listed function did not move. That also catches a handler
+  that nobody wrote. It cannot see a misspelt name, or a `static` function that
+  did not move: look for those in the map file.
+- The DMA controller itself cannot use ITCM or DTCM on the H7's DMA1 and DMA2.
+  Its buffers stay in `.dma_buffer`, and a `LAUNCHCORE_FAST_BSS` variable is for
+  what the handler keeps between calls.
+- The vector table stays in the slot. The processor reads one word of it at each
+  interrupt.
+
 ## What to keep in mind
 
 - **Only the marked function moves.** What it calls stays in the slot. Mark
@@ -122,6 +158,7 @@ in `App/Src/link_framing.c` checks every frame from the USB host.
      ITCM_REGION ITCM ITCM_RESERVE 0x100 DTCM_REGION DTCM
      FLASH_CODE_REGION IFLASH                # optional
      FAST_OBJECTS "*libm*.a:*sf_sin*"        # optional: whole object files
+     FAST_FUNCTIONS HAL_DMA_IRQHandler       # optional: functions by name
      ...)
    ```
 

@@ -71,7 +71,7 @@ slot. RAM sections go to named regions:
 | --- | --- | --- | --- |
 | `.isr_vector`, `.text`, `.rodata`, arrays | usual | slot | - |
 | `.itcm_text` | `.itcm_text*` | `ITCM_REGION` (+ `ITCM_RESERVE` bytes at its start) | folded into `.text` |
-| `.fast_text` | `.fast_text*`, `FAST_OBJECTS` | `ITCM_REGION` | folded into `.text` |
+| `.fast_text` | `.fast_text*`, `FAST_OBJECTS`, `FAST_FUNCTIONS` | `ITCM_REGION` | folded into `.text` |
 | `.flash_text` | `.flash_text*`, `FLASH_OBJECTS` | `FLASH_CODE_REGION` | folded into `.text` |
 | `.data`, `.tdata`, `.tbss`, `.bss`, heap | usual, `.RamFunc*` | `DATA_REGION` | required with several regions |
 | `.dtcm_data` | `.dtcm`, `.dtcm.*`, `.dtcm_data*` | `DTCM_REGION` | folded into `.data` |

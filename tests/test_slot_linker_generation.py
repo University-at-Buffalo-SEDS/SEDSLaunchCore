@@ -75,15 +75,26 @@ void Reset_Handler(void)
 }
 """
 
+# Like a CubeMX project: the handler, the HAL and a static callback, all unmarked.
+VENDOR_SOURCE = r"""
+volatile int g_done;
+__attribute__((noinline)) int vendor_other(int x) { return x + 1; }
+__attribute__((noinline)) static void vendor_done(void) { g_done = vendor_other(g_done); }
+void (*volatile g_callback)(void) = vendor_done;
+void vendor_dma_irq(void) { g_callback(); }
+void DMA1_Stream0_IRQHandler(void) { vendor_dma_irq(); }
+"""
+
 FAST_SOURCE = r"""
 #include "launchcore/fast.h"
 extern uint32_t _estack;
 int helper_fast(int x);
 int helper_flash(int x);
 void Reset_Handler(void);
+void DMA1_Stream0_IRQHandler(void);
 void SystemInit(void);
 __attribute__((section(".isr_vector"), used))
-const void *const g_vectors[2] = { &_estack, (void *)Reset_Handler };
+const void *const g_vectors[3] = { &_estack, (void *)Reset_Handler, (void *)DMA1_Stream0_IRQHandler };
 LAUNCHCORE_FAST_CONST int k_table[4] = {1, 2, 3, 4};
 LAUNCHCORE_FAST_DATA int g_gain = 3;
 LAUNCHCORE_FAST_BSS int g_state;
@@ -300,7 +311,8 @@ message(STATUS "LC_RESULT header=${{HEADER}} vectors=${{VECTORS}} a=${{APP_SCRIP
         include = [f"-I{ROOT / 'update_lib/include'}", f"-I{ROOT / 'bootloader/include'}"]
         with_flash = H7_ARGS.replace('"HYPERRAM:rw:0x70000000:64M"',
                                      '"HYPERRAM:rw:0x70000000:64M" "IFLASH:rx:0x080E0000:128K"') + (
-            '  FLASH_CODE_REGION IFLASH FAST_OBJECTS "*fast_helper.o" FLASH_OBJECTS "*flash_helper.o"\n')
+            '  FLASH_CODE_REGION IFLASH FAST_OBJECTS "*fast_helper.o" FLASH_OBJECTS "*flash_helper.o"\n'
+            '  FAST_FUNCTIONS DMA1_Stream0_IRQHandler vendor_dma_irq vendor_done\n')
         plain = 'REGIONS "AXI:rw:0x24000000:320K" CPU cortex-m7'
         for name, args in (("regions", with_flash), ("plain", plain)):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
@@ -314,7 +326,8 @@ launchcore_generate_slot_linker_scripts(
                 self.assertEqual(result.returncode, 0, output_text(result))
                 sources = {"fast_app": FAST_SOURCE,
                            "fast_helper": "int helper_fast(int x) { return x * 5; }\n",
-                           "flash_helper": "int helper_flash(int x) { return x * 7; }\n"}
+                           "flash_helper": "int helper_flash(int x) { return x * 7; }\n",
+                           "vendor": VENDOR_SOURCE}
                 for stem, text in sources.items():
                     (root / f"{stem}.c").write_text(text)
                     subprocess.run([GCC, "-mcpu=cortex-m7", "-mthumb", "-Os", "-Wall", "-Wextra", "-Werror",
@@ -336,7 +349,8 @@ launchcore_generate_slot_linker_scripts(
                         self.assertIn(sym[function], slot, function)
                     continue
                 itcm, dtcm, iflash = range(0x100, 0x10000), range(0x20000080, 0x20020000), range(0x080E0000, 0x08100000)
-                for symbol, region in (("fast_fn", itcm), ("helper_fast", itcm), ("k_table", dtcm),
+                for symbol, region in (("DMA1_Stream0_IRQHandler", itcm), ("vendor_dma_irq", itcm), ("vendor_done", itcm),
+                                       ("vendor_other", slot), ("fast_fn", itcm), ("helper_fast", itcm), ("k_table", dtcm),
                                        ("g_gain", dtcm), ("g_state", dtcm), ("flash_fn", iflash),
                                        ("k_flash_table", iflash), ("helper_flash", iflash),
                                        ("__fast_text_load", slot), ("__dtcm_data_load", slot),
@@ -353,6 +367,17 @@ launchcore_generate_slot_linker_scripts(
                                       check=True, capture_output=True, text=True).stdout
                 calls = [l for l in code.splitlines() if re.search(r"\tblx?\t|\tb\.w\t", l) and "<SystemInit" not in l]
                 self.assertTrue(all("launchcore_xip_external_ram_ready" in l for l in calls), calls)
+
+    def test_fast_function_names_are_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = configure(Path(directory), H7_BOARD_CONFIG.format(slot_b_vector="0x91040400u"), f"""
+launchcore_generate_slot_linker_scripts(
+  BSP_CONFIG "${{CMAKE_SOURCE_DIR}}/board_config.h" LAYOUT_PREFIX BOARD
+  OUTPUT_DIRECTORY "${{CMAKE_BINARY_DIR}}/generated" SLOTS A {H7_ARGS}
+  FAST_FUNCTIONS "bad name" OUT_APPLICATION_SCRIPTS APP_SCRIPTS)
+""")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("is not a function name", output_text(result))
 
     @unittest.skipUnless(HAVE_ARM, "arm-none-eabi toolchain not on PATH")
     def test_h7_app_links_for_each_slot_at_its_own_address(self):

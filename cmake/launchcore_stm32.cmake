@@ -205,6 +205,7 @@ endfunction()
 #     [ITCM_REGION <name> [ITCM_RESERVE <bytes>]] [DTCM_REGION <name>]
 #     [DMA_REGION <name>] [EXT_RAM_REGION <name>] [FLASH_CODE_REGION <name>]
 #     [FAST_OBJECTS <archive:member>...] [FLASH_OBJECTS <archive:member>...]
+#     [FAST_FUNCTIONS <name>...]
 #     [BOOT_INFO_REGION <name>] [BOOT_INFO_ADDRESS <addr>] [BOOT_INFO_SIZE <bytes>]
 #     [HEAP_SIZE <bytes>] [STACK_SIZE <bytes>]
 #     [SECTIONS_INCLUDE <file.ld> ...]
@@ -218,6 +219,8 @@ endfunction()
 # a misaligned table fails the configure step. Any
 # <prefix>_VECTOR_TABLE (slot A) or <prefix>_SLOT_<S>_VECTOR_TABLE that the
 # BSP defines must agree with it. docs/memory_maps.md documents the sections.
+# FAST_FUNCTIONS are single functions by name, for code that cannot carry the
+# LAUNCHCORE_FAST macro: generated interrupt handlers, HAL and DMA callbacks.
 # FLASH_CODE_REGION holds the LAUNCHCORE_FLASH_FAST functions; FAST_OBJECTS and
 # FLASH_OBJECTS move whole object files, e.g. "*libm*.a:*sinf*", to the fast
 # regions (docs/fast_functions.md).
@@ -227,7 +230,7 @@ function(launchcore_generate_slot_linker_scripts)
       DTCM_REGION DMA_REGION EXT_RAM_REGION FLASH_CODE_REGION BOOT_INFO_REGION BOOT_INFO_ADDRESS
       BOOT_INFO_SIZE HEAP_SIZE STACK_SIZE OUT_APPLICATION_SCRIPTS
       OUT_BOOTLOADER_SCRIPT OUT_HEADER_SIZE OUT_VECTOR_TABLES)
-  set(multi_value_args SLOTS REGIONS SECTIONS_INCLUDE FAST_OBJECTS FLASH_OBJECTS)
+  set(multi_value_args SLOTS REGIONS SECTIONS_INCLUDE FAST_OBJECTS FLASH_OBJECTS FAST_FUNCTIONS)
   cmake_parse_arguments(SL "" "${one_value_args}" "${multi_value_args}" ${ARGN})
   if(SL_UNPARSED_ARGUMENTS)
     message(FATAL_ERROR
@@ -429,6 +432,21 @@ function(launchcore_generate_slot_linker_scripts)
   set(LC_data_extra "")
   set(LC_bss_extra "")
   set(LC_asserts "")
+  foreach(function IN LISTS SL_FAST_FUNCTIONS)
+    if(NOT function MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
+      message(FATAL_ERROR "FAST_FUNCTIONS: '${function}' is not a function name")
+    endif()
+    string(APPEND FAST_objects "    *(.text.${function} .text.${function}.*)\n")
+    string(APPEND FAST_unwind
+      "    *(.ARM.exidx.text.${function} .ARM.exidx.text.${function}.* .ARM.extab.text.${function} .ARM.extab.text.${function}.*)\n")
+    if(SL_ITCM_REGION)
+      # Still in the slot: compiled without -ffunction-sections, or a handler
+      # nobody wrote (then it is the startup file's default handler). 0: not
+      # used, the linker dropped it.
+      string(APPEND LC_asserts
+        "ASSERT(DEFINED(${function}) ? (${function} == 0 || (${function} >= __fast_text_start && ${function} < __fast_text_end)) : 1, \"FAST_FUNCTIONS: ${function} did not move to ${SL_ITCM_REGION}\")\n")
+    endif()
+  endforeach()
   if(SL_ITCM_REGION)
     if(SL_ITCM_RESERVE)
       math(EXPR itcm_reserve "${SL_ITCM_RESERVE}" OUTPUT_FORMAT HEXADECIMAL)
