@@ -11,16 +11,19 @@
  *   1. enables the FPU (CP10/CP11 full access) when the build uses it;
  *   2. copies the RAM-resident code section (default .itcm_text: the flash
  *      programming routines) from its load address in the slot;
- *   3. zeroes .dtcm_bss and .dma_buffer (NOLOAD sections the C runtime
+ *   3. copies the fast functions (.fast_text) and .dtcm_data of
+ *      launchcore/fast.h, if the linker script has them;
+ *   4. zeroes .dtcm_bss and .dma_buffer (NOLOAD sections the C runtime
  *      start-up does not clear);
- *   4. zeroes .ext_bss when launchcore_xip_external_ram_ready() says the
+ *   5. zeroes .ext_bss when launchcore_xip_external_ram_ready() says the
  *      external RAM is mapped;
- *   5. points VTOR at the slot's vector table, then DSB/ISB.
+ *   6. points VTOR at the slot's vector table, then DSB/ISB.
  *
  * Linker symbols (override the names with the macros below):
  *   LAUNCHCORE_XIP_SYM_VECTORS        __Vectors          required
  *   LAUNCHCORE_XIP_SYM_ITCM_START/END __itcm_start/_end  required when
  *   LAUNCHCORE_XIP_SYM_ITCM_LOAD      __itcm_load        LAUNCHCORE_XIP_COPY_ITCM
+ *   __fast_text_start/_end/_load, __dtcm_data_start/_end/_load        optional
  *   LAUNCHCORE_XIP_SYM_DTCM_BSS_*     __dtcm_bss_start/_end      optional
  *   LAUNCHCORE_XIP_SYM_DMA_BUFFER_*   __dma_buffer_start/_end    optional
  *   LAUNCHCORE_XIP_SYM_EXT_BSS_*      __ext_bss_start/_end       optional
@@ -98,6 +101,10 @@ extern uint32_t LAUNCHCORE_XIP_SYM_VECTORS[];
 #if LAUNCHCORE_XIP_COPY_ITCM
 extern uint8_t LAUNCHCORE_XIP_SYM_ITCM_START[], LAUNCHCORE_XIP_SYM_ITCM_END[], LAUNCHCORE_XIP_SYM_ITCM_LOAD[];
 #endif
+extern uint8_t __fast_text_start[] __attribute__((weak)), __fast_text_end[] __attribute__((weak));
+extern uint8_t __fast_text_load[] __attribute__((weak));
+extern uint8_t __dtcm_data_start[] __attribute__((weak)), __dtcm_data_end[] __attribute__((weak));
+extern uint8_t __dtcm_data_load[] __attribute__((weak));
 extern uint8_t LAUNCHCORE_XIP_SYM_DTCM_BSS_START[] __attribute__((weak));
 extern uint8_t LAUNCHCORE_XIP_SYM_DTCM_BSS_END[] __attribute__((weak));
 extern uint8_t LAUNCHCORE_XIP_SYM_DMA_BUFFER_START[] __attribute__((weak));
@@ -115,18 +122,18 @@ __attribute__((weak)) bool launchcore_xip_external_ram_ready(void)
     return true;
 }
 
-#if LAUNCHCORE_XIP_COPY_ITCM
+/* volatile: never a call to memcpy or memset, which may be one of the fast
+ * functions that are not there yet. */
 static void copy_words(uint8_t *dst, const uint8_t *src, uint8_t *end)
 {
-    uint32_t *d = (uint32_t *)dst;
-    const uint32_t *s = (const uint32_t *)src;
+    volatile uint32_t *d = (volatile uint32_t *)dst;
+    const volatile uint32_t *s = (const volatile uint32_t *)src;
     while ((uint8_t *)d < end) *d++ = *s++;
 }
-#endif
 
 static void zero_words(uint8_t *dst, uint8_t *end)
 {
-    uint32_t *d = (uint32_t *)dst;
+    volatile uint32_t *d = (volatile uint32_t *)dst;
     while ((uint8_t *)d < end) *d++ = 0u;
 }
 
@@ -151,6 +158,8 @@ void SystemInit(void)
     /* Code that programs the flash must not execute from it. */
     copy_words(LAUNCHCORE_XIP_SYM_ITCM_START, LAUNCHCORE_XIP_SYM_ITCM_LOAD, LAUNCHCORE_XIP_SYM_ITCM_END);
 #endif
+    copy_words(__fast_text_start, __fast_text_load, __fast_text_end);
+    copy_words(__dtcm_data_start, __dtcm_data_load, __dtcm_data_end);
     zero_words(LAUNCHCORE_XIP_SYM_DTCM_BSS_START, LAUNCHCORE_XIP_SYM_DTCM_BSS_END);
     zero_words(LAUNCHCORE_XIP_SYM_DMA_BUFFER_START, LAUNCHCORE_XIP_SYM_DMA_BUFFER_END);
     if (launchcore_xip_external_ram_ready())

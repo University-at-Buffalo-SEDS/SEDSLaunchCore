@@ -7,6 +7,7 @@
  *                   (launchcore_hyperflash_storage_driver)
  */
 #include "board_config.h"
+#include "launchcore/config.h"
 #include "launchcore/drivers/hyperbus.h"
 #include "launchcore/drivers/hyperflash_storage.h"
 #include "launchcore/drivers/stm32h7_flash.h"
@@ -14,8 +15,14 @@
 #include "launchcore/storage_route.h"
 
 #include <stddef.h>
+#if LAUNCHCORE_BOOTLOADER_COPIES
+#include "launchcore/bootloader_copies.h"
+#define SET_AT_START /* init() fills in which copy is the staging area */
+#else
+#define SET_AT_START const
+#endif
 
-static const launchcore_storage_layout_t layout = {
+static SET_AT_START launchcore_storage_layout_t layout = {
     .slot_a_base = BOARD_SLOT_A_BASE,
     .slot_a_size = BOARD_SLOT_A_SIZE,
     .slot_b_base = BOARD_SLOT_B_BASE,
@@ -42,11 +49,11 @@ static const launchcore_storage_layout_t layout = {
 
 /* Internal flash: the bootloader sector is not writable through storage
  * (the self-update rewrites it from RAM). */
-static const launchcore_region_t internal_writable[] = {
+static SET_AT_START launchcore_region_t internal_writable[] = {
+    {BOARD_BOOTLOADER_STAGING_BASE, BOARD_BOOTLOADER_STAGING_SIZE}, /* first: init() moves it */
     {BOARD_METADATA0_BASE, BOARD_METADATA_BYTES},
     {BOARD_METADATA1_BASE, BOARD_METADATA_BYTES},
     {BOARD_PERSIST_BASE, BOARD_PERSIST_SIZE},
-    {BOARD_BOOTLOADER_STAGING_BASE, BOARD_BOOTLOADER_STAGING_SIZE},
     /* Bootloader only: an application build of this table must leave the
      * provisioning record out of its writable windows. */
     {BOARD_PROVISION_BASE, BOARD_PROVISION_SIZE},
@@ -126,6 +133,12 @@ static launchcore_storage_status_t init(void)
 {
     static bool configured;
     if (!configured) {
+#if LAUNCHCORE_BOOTLOADER_COPIES
+        launchcore_bootloader_copies_layout(&layout, BOARD_BOOTLOADER_COPY_A_BASE, BOARD_BOOTLOADER_COPY_B_BASE,
+            BOARD_BOOTLOADER_STAGING_SIZE, launchcore_bootloader_copies_started().running);
+        internal_writable[0].base = layout.bootloader_staging_base;
+        internal_writable[0].size = layout.bootloader_staging_size;
+#endif
         launchcore_stm32h7_flash_configure(&internal_cfg);
         if (!launchcore_hyperflash_storage_configure(&external_cfg)) return LAUNCHCORE_STORAGE_ERR_INIT;
         if (launchcore_storage_route_configure(&route_table) != LAUNCHCORE_STORAGE_OK) {

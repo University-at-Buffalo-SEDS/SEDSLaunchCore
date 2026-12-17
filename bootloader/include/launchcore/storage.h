@@ -41,6 +41,10 @@ typedef struct {
      * region and outside the application's writable windows. 0: none. */
     uint32_t provision_base;
     uint32_t provision_size;
+    /* Two bootloader copies (launchcore/bootloader_copies.h), each of
+     * bootloader_staging_size; the staging area is the one that does not run.
+     * 0: one bootloader. */
+    uint32_t bootloader_copy_base[2];
 } launchcore_storage_layout_t;
 
 typedef struct {

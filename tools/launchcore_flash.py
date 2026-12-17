@@ -153,15 +153,16 @@ class Programmer:
         return [self.executable, *self._connect()] if self.tool == "stm32cubeprogrammer" else []
 
     def program_command(self, binary: Path, sectors: list) -> list[str]:
-        address = f"0x{self.profile.bootloader_address:08X}"
+        # A .hex (tools/mkbootfactory.py) carries its own addresses.
+        where = [] if binary.suffix.lower() == ".hex" else [f"0x{self.profile.bootloader_address:08X}"]
         if self.tool == "stm32cubeprogrammer":
             cmd = [self.executable, *self._connect()]
             if sectors:
                 cmd += ["-e", *[str(s) for s in sorted(set(sectors))]]
-            return cmd + ["-w", str(binary), address, "-v", "-rst"]
+            return cmd + ["-w", str(binary), *where, "-v", "-rst"]
         erase = "; ".join(f"flash erase_sector 0 {s} {s}" for s in sorted(set(sectors)))
         return self._openocd(f"init; reset halt; {erase + '; ' if erase else ''}"
-                             f"program {binary} {address} verify; reset run; shutdown")
+                             f"program {' '.join([str(binary), *where])} verify; reset run; shutdown")
 
     def reset_command(self) -> list[str]:
         if self.tool == "stm32cubeprogrammer":
@@ -268,8 +269,9 @@ class Flasher:
             raise FlashError("no application image: pass --app or set 'app' in the profile")
         data = path.read_bytes()
         try:
+            data = lcrp.image_bytes(data)
             image = signing.parse_image(data)
-        except signing.SigningError as error:
+        except (signing.SigningError, lcrp.RecoveryError) as error:
             raise FlashError(f"{path}: {error}") from error
         base = self.profile.slot_a_base
         if base is not None and image.fields["slot_base_addr"] != base:
@@ -334,7 +336,8 @@ class Flasher:
             raise FlashError("no bootloader binary: pass --bootloader or set bootloader.file in the profile")
         if not self.o.dry_run or path.exists():
             size = path.stat().st_size
-            if size == 0 or (self.profile.bootloader_max_size and size > self.profile.bootloader_max_size):
+            is_hex = path.suffix.lower() == ".hex"
+            if size == 0 or (not is_hex and self.profile.bootloader_max_size and size > self.profile.bootloader_max_size):
                 raise FlashError(f"{path.name} is {size} bytes; the bootloader region holds "
                                  f"{self.profile.bootloader_max_size}")
         self.programmer.check_device()

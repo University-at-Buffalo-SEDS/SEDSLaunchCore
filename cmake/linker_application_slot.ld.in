@@ -24,7 +24,7 @@ SECTIONS
   {
     . = ALIGN(4); __Vectors = .; KEEP(*(.isr_vector)); . = ALIGN(4);
   } > FIRMWARE_FLASH
-  .text :
+@LC_itcm_section@@LC_flash_code_section@  .text :
   {
     . = ALIGN(4);
     *(.text .text*) *(.glue_7 .glue_7t) *(.eh_frame)
@@ -55,7 +55,7 @@ SECTIONS
     KEEP(*(SORT(.fini_array.*))) KEEP(*(.fini_array*))
     PROVIDE_HIDDEN(__fini_array_end = .);
   } > FIRMWARE_FLASH
-@LC_itcm_section@
+
   _sidata = LOADADDR(.data);
   .data :
   {

@@ -108,6 +108,15 @@
 #define LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK 0
 #endif
 
+/* 1: two bootloader copies behind a first stage that is never updated
+ * (docs/two_bootloader_copies.md). Compile bootloader/src/bootloader_copies.c
+ * and set, the same in bootloader, application and first stage:
+ *   LAUNCHCORE_FIRST_STAGE_HANDOFF  16 bytes of RAM the bootloader does not use
+ *   LAUNCHCORE_BOOTLOADER_RAM_BASE  where the bootloader is loaded and runs */
+#ifndef LAUNCHCORE_BOOTLOADER_COPIES
+#define LAUNCHCORE_BOOTLOADER_COPIES 0
+#endif
+
 /* Bytes reserved for the block (the linker generators' BOOT_INFO_SIZE). Its
  * location is the linker symbol __launchcore_boot_info_start unless the board
  * defines LAUNCHCORE_BOOT_INFO_ADDR (e.g. 0x20000000u for H7 DTCM). */

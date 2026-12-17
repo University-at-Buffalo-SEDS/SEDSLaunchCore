@@ -35,6 +35,8 @@ static bool region_is_separate(const launchcore_storage_layout_t *l)
         {l->slot_a_base, l->slot_a_size}, {l->slot_b_base, l->slot_b_size},
         {l->metadata0_base, l->metadata_size}, {l->metadata1_base, l->metadata_size},
         {l->bootloader_base, l->bootloader_size}, {l->bootloader_staging_base, l->bootloader_staging_size},
+        {l->bootloader_copy_base[0], l->bootloader_copy_base[0] != 0u ? l->bootloader_staging_size : 0u},
+        {l->bootloader_copy_base[1], l->bootloader_copy_base[1] != 0u ? l->bootloader_staging_size : 0u},
         {l->app_staging_base, l->app_staging_size}, {l->persistent_data_base, l->persistent_data_size},
     };
     for (size_t i = 0; i < sizeof(regions) / sizeof(regions[0]); ++i) {

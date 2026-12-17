@@ -75,6 +75,31 @@ void Reset_Handler(void)
 }
 """
 
+FAST_SOURCE = r"""
+#include "launchcore/fast.h"
+extern uint32_t _estack;
+int helper_fast(int x);
+int helper_flash(int x);
+void Reset_Handler(void);
+void SystemInit(void);
+__attribute__((section(".isr_vector"), used))
+const void *const g_vectors[2] = { &_estack, (void *)Reset_Handler };
+LAUNCHCORE_FAST_CONST int k_table[4] = {1, 2, 3, 4};
+LAUNCHCORE_FAST_DATA int g_gain = 3;
+LAUNCHCORE_FAST_BSS int g_state;
+LAUNCHCORE_FLASH_CONST int k_flash_table[2] = {8, 9};
+LAUNCHCORE_FAST_INLINE int look_up(int x) { return k_table[x & 3]; }
+LAUNCHCORE_FAST int fast_fn(int x) { g_state += helper_fast(look_up(x)) * g_gain; return g_state; }
+LAUNCHCORE_FLASH_FAST int flash_fn(int x) { return helper_flash(k_flash_table[x & 1]); }
+void Reset_Handler(void)
+{
+    SystemInit();
+    if (launchcore_fast_flash_install(launchcore_storage_driver()) >= 0) g_state = flash_fn(fast_fn(1));
+    for (;;) {}
+}
+const launchcore_storage_driver_t *launchcore_storage_driver(void) { return 0; }
+"""
+
 PLAIN_APP_SOURCE = r"""
 #include <stdint.h>
 extern uint32_t _estack;
@@ -269,6 +294,65 @@ message(STATUS "LC_RESULT header=${{HEADER}} vectors=${{VECTORS}} a=${{APP_SCRIP
             boot = (generated / "launchcore_bootloader.ld").read_text()
             # DTCM is not the bootloader's SRAM, so its RAM region is untouched.
             self.assertIn("BOOTLOADER_RAM   (rwx) : ORIGIN = 0x24000000, LENGTH = 0x50000", boot)
+
+    @unittest.skipUnless(HAVE_ARM, "arm-none-eabi toolchain not on PATH")
+    def test_fast_functions(self):
+        include = [f"-I{ROOT / 'update_lib/include'}", f"-I{ROOT / 'bootloader/include'}"]
+        with_flash = H7_ARGS.replace('"HYPERRAM:rw:0x70000000:64M"',
+                                     '"HYPERRAM:rw:0x70000000:64M" "IFLASH:rx:0x080E0000:128K"') + (
+            '  FLASH_CODE_REGION IFLASH FAST_OBJECTS "*fast_helper.o" FLASH_OBJECTS "*flash_helper.o"\n')
+        plain = 'REGIONS "AXI:rw:0x24000000:320K" CPU cortex-m7'
+        for name, args in (("regions", with_flash), ("plain", plain)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                result = configure(root, H7_BOARD_CONFIG.format(slot_b_vector="0x91040400u"), f"""
+launchcore_generate_slot_linker_scripts(
+  BSP_CONFIG "${{CMAKE_SOURCE_DIR}}/board_config.h" LAYOUT_PREFIX BOARD
+  OUTPUT_DIRECTORY "${{CMAKE_BINARY_DIR}}/generated" SLOTS A B {args}
+  OUT_APPLICATION_SCRIPTS APP_SCRIPTS)
+""")
+                self.assertEqual(result.returncode, 0, output_text(result))
+                sources = {"fast_app": FAST_SOURCE,
+                           "fast_helper": "int helper_fast(int x) { return x * 5; }\n",
+                           "flash_helper": "int helper_flash(int x) { return x * 7; }\n"}
+                for stem, text in sources.items():
+                    (root / f"{stem}.c").write_text(text)
+                    subprocess.run([GCC, "-mcpu=cortex-m7", "-mthumb", "-Os", "-Wall", "-Wextra", "-Werror",
+                                    "-ffunction-sections", "-fdata-sections", "-funwind-tables", *include, "-c",
+                                    str(root / f"{stem}.c"), "-o", str(root / f"{stem}.o")], check=True)
+                system = [str(ROOT / "update_lib/src/system_xip.c"), str(ROOT / "update_lib/src/fast_flash.c")]
+                elf = root / "fast.elf"
+                linked = subprocess.run(
+                    [GCC, "-mcpu=cortex-m7", "-mthumb", "-O3", "-Wall", "-Wextra", "-Werror", *include,
+                     "-ffunction-sections", "-nostartfiles", "--specs=nosys.specs", "-Wl,--gc-sections",
+                     "-T", str(root / "build/generated/launchcore_application_slotB.ld"),
+                     *[str(root / f"{s}.o") for s in sources], *system, "-o", str(elf)],
+                    capture_output=True, text=True)
+                self.assertEqual(linked.returncode, 0, linked.stderr)
+                sym = symbols(elf)
+                slot = range(0x91040400, 0x92040000)
+                if name == "plain":
+                    for function in ("fast_fn", "flash_fn", "helper_fast", "helper_flash"):
+                        self.assertIn(sym[function], slot, function)
+                    continue
+                itcm, dtcm, iflash = range(0x100, 0x10000), range(0x20000080, 0x20020000), range(0x080E0000, 0x08100000)
+                for symbol, region in (("fast_fn", itcm), ("helper_fast", itcm), ("k_table", dtcm),
+                                       ("g_gain", dtcm), ("g_state", dtcm), ("flash_fn", iflash),
+                                       ("k_flash_table", iflash), ("helper_flash", iflash),
+                                       ("__fast_text_load", slot), ("__dtcm_data_load", slot),
+                                       ("__flash_text_load", slot)):
+                    self.assertIn(sym[symbol], region, symbol)
+                self.assertEqual(sym["__flash_text_region_start"], 0x080E0000)
+                self.assertEqual(sym["__flash_text_region_end"], 0x08100000)
+                self.assertEqual((sym["__flash_text_end"] - sym["__flash_text_start"]) % 32, 0)
+                for vaddr, paddr, filesz in load_addresses(elf):
+                    if filesz:
+                        self.assertIn(paddr, slot)
+                # SystemInit runs before the functions are there, so it calls nothing.
+                code = subprocess.run([GCC.replace("gcc", "objdump"), "-d", "--disassemble=SystemInit", str(elf)],
+                                      check=True, capture_output=True, text=True).stdout
+                calls = [l for l in code.splitlines() if re.search(r"\tblx?\t|\tb\.w\t", l) and "<SystemInit" not in l]
+                self.assertTrue(all("launchcore_xip_external_ram_ready" in l for l in calls), calls)
 
     @unittest.skipUnless(HAVE_ARM, "arm-none-eabi toolchain not on PATH")
     def test_h7_app_links_for_each_slot_at_its_own_address(self):

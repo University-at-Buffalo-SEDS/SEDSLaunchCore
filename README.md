@@ -1,7 +1,7 @@
 # SEDS LaunchCore
 
-Current stable release: **v3.0.0**. CMake consumers should fetch the
-`v3.0.0` tag rather than a development commit. Public interfaces and image
+Current stable release: **v3.1.0**. CMake consumers should fetch the
+`v3.1.0` tag rather than a development commit. Public interfaces and image
 format changes are recorded in [`CHANGELOG.md`](CHANGELOG.md); board
 migration notes are in [`docs/migration.md`](docs/migration.md).
 
@@ -39,6 +39,13 @@ The current repository includes:
   hardware SHA-256, Ed25519 signatures on images and bootloader bundles (keys in
   passphrase-encrypted files), device provisioning, a generic bootloader flash tool, a boot-info hand-off
   block, per-slot linker generation, and STM32H7 HyperBus/XIP drivers.
+- Fast functions: one macro moves a function to instruction RAM or internal
+  flash ([`docs/fast_functions.md`](docs/fast_functions.md)).
+- Two bootloader copies behind a first stage that is never updated, so that a bad
+  bootloader or a power loss cannot leave a dead board
+  ([`docs/two_bootloader_copies.md`](docs/two_bootloader_copies.md)).
+- One firmware package format for all boards, `.seds`
+  ([`docs/seds_package.md`](docs/seds_package.md)).
 - Python image and metadata inspection tools.
 
 Security (3.0): bootloaders verify Ed25519 signatures on every image, bundle

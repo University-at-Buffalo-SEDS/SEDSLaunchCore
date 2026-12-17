@@ -47,6 +47,10 @@
 #define BOARD_PERSIST_SIZE 0x00040000u
 #define BOARD_BOOTLOADER_STAGING_BASE 0x080A0000u
 #define BOARD_BOOTLOADER_STAGING_SIZE 0x00020000u
+/* With LAUNCHCORE_BOOTLOADER_COPIES: the staging sector is copy A, and
+ * LAUNCHCORE_BOOTLOADER_SIZE at 0x08000000 is the first stage. */
+#define BOARD_BOOTLOADER_COPY_A_BASE 0x080A0000u
+#define BOARD_BOOTLOADER_COPY_B_BASE 0x080E0000u
 /* Provisioning record (launchcore/provision.h): internal flash, so an RDP
  * regression erases it. Never writable by the application. */
 #define BOARD_PROVISION_BASE 0x080C0000u

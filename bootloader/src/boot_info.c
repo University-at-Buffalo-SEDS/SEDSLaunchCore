@@ -1,5 +1,8 @@
 #include "launchcore/boot_info.h"
 #include "launchcore/platform.h"
+#if LAUNCHCORE_BOOTLOADER_COPIES
+#include "launchcore/bootloader_copies.h"
+#endif
 #include <string.h>
 
 void launchcore_boot_info_init(launchcore_boot_info_t *info)
@@ -63,6 +66,14 @@ void launchcore_boot_info_publish(const launchcore_metadata_t *md, launchcore_sl
     launchcore_boot_info_init(&info);
     launchcore_boot_info_set_boot(&info, md, slot, trial, header);
     info.reset_reason = platform_get_reset_reason();
+#if LAUNCHCORE_BOOTLOADER_COPIES
+    const launchcore_bootloader_copies_t copies = launchcore_bootloader_copies_started();
+    if (copies.running >= 0) {
+        info.boot_flags |= LAUNCHCORE_BOOT_INFO_FLAG_TWO_COPIES;
+        if (copies.running == 1) info.boot_flags |= LAUNCHCORE_BOOT_INFO_FLAG_COPY_B;
+        if (copies.trial) info.boot_flags |= LAUNCHCORE_BOOT_INFO_FLAG_COPY_TRIAL;
+    }
+#endif
 #if LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK
     platform_boot_info_fill(&info);
 #endif

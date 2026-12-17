@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+## 3.1.0
+
+Everything new is off by default or additive: a board that changes nothing keeps
+its memory map, its update flow and its tools. Applications and bootloaders of
+3.0.0 and 3.1.0 work together.
+
+- Two bootloader copies (`LAUNCHCORE_BOOTLOADER_COPIES`,
+  `docs/two_bootloader_copies.md`): a first stage of less than 1 KiB in sector 0
+  that is never updated, a new bootloader starts on trial, and any failure
+  before the application confirms it goes back to the old one. STM32H7 with
+  external flash. New: `launchcore_add_first_stage()`, `tools/mkbootfactory.py`.
+  Boards that move over need SWD once.
+- `launchcore_confirm_boot()` also confirms the bootloader on such boards.
+- One firmware package for all boards, `.seds` (`docs/seds_package.md`,
+  `tools/seds_package.py`). `launchcore_recover.py` and `launchcore_flash.py`
+  take it in place of an image; `launchcore_flash.py` also programs `.hex`
+  bootloader files.
+- Single bootloader on the STM32H7: the self-update tries three times before it
+  gives up.
+- Combined bootloader-plus-application bundles work on A/B boards without an
+  application staging area (external-flash H7): `launchcore_bundle_update_*`
+  takes the bundle apart while it arrives and arms both parts in one metadata
+  commit. Application-side change only; 3.0.0 bootloaders install the result.
+- Fast functions (`launchcore/fast.h`, `docs/fast_functions.md`):
+  `LAUNCHCORE_FAST` in front of a function runs it from instruction RAM,
+  `LAUNCHCORE_FLASH_FAST` from internal flash, with matching macros for data.
+  The slot linker generator gets `FLASH_CODE_REGION`, `FAST_OBJECTS` and
+  `FLASH_OBJECTS`.
+- Fixed: the SystemInit for XIP applications did not load `.dtcm_data`, so
+  variables there had no start value.
+- Fixed: after an application-only update, the bootloader built together with
+  that application was taken for installed already, and its bundle finished with
+  success without installing it. The running bootloader's version now comes from
+  the boot-info block.
+
 ## 3.0.0
 
 Major release: signed firmware by default (Ed25519, one team-wide key in an

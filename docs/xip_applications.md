@@ -173,11 +173,13 @@ clocks alone and, in this order:
 2. copies the RAM-resident code (`__itcm_start`..`__itcm_end` from
    `__itcm_load`). Set `LAUNCHCORE_XIP_COPY_ITCM=0` to skip this when the
    writer is not used;
-3. zeroes `.dtcm_bss` and `.dma_buffer`;
-4. zeroes `.ext_bss` if `launchcore_xip_external_ram_ready()` returns true
+3. copies the fast functions and `.dtcm_data` (`docs/fast_functions.md`), if
+   the linker script defines `__fast_text_*` and `__dtcm_data_*`;
+4. zeroes `.dtcm_bss` and `.dma_buffer`;
+5. zeroes `.ext_bss` if `launchcore_xip_external_ram_ready()` returns true
    (weak, default true; the H7 Prototype checks the bootloader mailbox's
    `HYPERRAM_OK` flag). It runs before `.data`/`.bss` exist;
-5. sets `VTOR` to `__Vectors`, then DSB and ISB.
+6. sets `VTOR` to `__Vectors`, then DSB and ISB.
 
 To keep the vendor `SystemCoreClock` and `SystemCoreClockUpdate()`, define
 `LAUNCHCORE_XIP_CMSIS_SYSTEM_FILE` to the generated system file and exclude

@@ -21,7 +21,7 @@ alignment:
 | 12 | `bootloader_version` | `LAUNCHCORE_BOOTLOADER_VERSION` |
 | 16 | `reset_reason` | `platform_get_reset_reason()` |
 | 20 | `booted_slot` | `launchcore_slot_id_t` the bootloader jumped to |
-| 21 | `boot_flags` | `TRIAL` (pending image on a counted boot), `CONFIRMED`, `XIP` |
+| 21 | `boot_flags` | `TRIAL` (pending image on a counted boot), `CONFIRMED`, `XIP`; with two bootloader copies also `TWO_COPIES` (bit 3), `COPY_B` (bit 4, copy B runs), `COPY_TRIAL` (bit 5). Older bootloaders write 0 there |
 | 22 | `boot_attempts` | metadata `boot_attempts`, this boot included |
 | 23 | `max_boot_attempts` | metadata `max_boot_attempts` |
 | 24 | `image_version` | `launchcore_image_packed_version()` of the booted image |

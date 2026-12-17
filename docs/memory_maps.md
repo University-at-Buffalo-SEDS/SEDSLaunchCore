@@ -19,6 +19,9 @@ uses internal flash for all regions when capacity permits.
 | slot B | 0x91040000 | 16 MiB | HyperFlash, vector table at +0x400 |
 | HyperRAM | 0x70000000 | 64 MiB | memory mapped by the bootloader |
 
+With `LAUNCHCORE_BOOTLOADER_COPIES` sector 0 holds the first stage, sector 5
+bootloader copy A and sector 7 copy B ([two_bootloader_copies.md](two_bootloader_copies.md)).
+
 Both slots execute in place and are linked per slot. The 0x400 header keeps the
 vector table aligned for a Cortex-M7 with more than 128 vectors. Metadata and
 the persistent store stay in internal flash so the running application never
@@ -68,6 +71,8 @@ slot. RAM sections go to named regions:
 | --- | --- | --- | --- |
 | `.isr_vector`, `.text`, `.rodata`, arrays | usual | slot | - |
 | `.itcm_text` | `.itcm_text*` | `ITCM_REGION` (+ `ITCM_RESERVE` bytes at its start) | folded into `.text` |
+| `.fast_text` | `.fast_text*`, `FAST_OBJECTS` | `ITCM_REGION` | folded into `.text` |
+| `.flash_text` | `.flash_text*`, `FLASH_OBJECTS` | `FLASH_CODE_REGION` | folded into `.text` |
 | `.data`, `.tdata`, `.tbss`, `.bss`, heap | usual, `.RamFunc*` | `DATA_REGION` | required with several regions |
 | `.dtcm_data` | `.dtcm`, `.dtcm.*`, `.dtcm_data*` | `DTCM_REGION` | folded into `.data` |
 | `.dtcm_bss` (NOLOAD) | `.dtcm_bss*` | `DTCM_REGION` | folded into `.bss` |
@@ -76,7 +81,11 @@ slot. RAM sections go to named regions:
 | `._msp_stack` (NOLOAD) | reservation | `STACK_REGION` | stack shares `DATA_REGION` |
 | `.launchcore_boot_info` (NOLOAD) | reservation | `BOOT_INFO_REGION` / `BOOT_INFO_ADDRESS` | not emitted |
 
-Startup code copies `__itcm_load` to `__itcm_start..__itcm_end` and
+The macros of `launchcore/fast.h` use `.fast_text`, `.flash_text`, `.dtcm_data`
+and `.dtcm_bss` (`docs/fast_functions.md`).
+
+Startup code copies `__itcm_load` to `__itcm_start..__itcm_end`,
+`__fast_text_load` to `__fast_text_start..__fast_text_end` and
 `__dtcm_data_load` to `__dtcm_data_start..__dtcm_data_end`, zeroes
 `__dtcm_bss_start..__dtcm_bss_end` and `__dma_nocache_start..__dma_nocache_end`,
 and zeroes `__ext_ram_start..__ext_ram_end` only once the external RAM is known

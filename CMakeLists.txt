@@ -371,6 +371,29 @@ if(BUILD_TESTING)
   target_link_libraries(test_single_slot_install PRIVATE launchcore_update_lib)
   add_test(NAME single_slot_install COMMAND test_single_slot_install)
 
+  # Bundles on an A/B layout without an application staging area. Own copy of
+  # bundle_update.c: the boot-info block names the running bootloader.
+  add_executable(test_bundle_split tests/unit/test_bundle_split.c
+    update_lib/src/bundle_update.c bootloader/src/boot_info.c)
+  target_compile_definitions(test_bundle_split PRIVATE LAUNCHCORE_BOOT_INFO_ENABLE=1)
+  target_link_libraries(test_bundle_split PRIVATE launchcore_update_lib)
+  add_test(NAME bundle_split COMMAND test_bundle_split)
+
+  # Two bootloader copies: the real first stage and update code on a simulated
+  # board. Own copies of the sources that depend on LAUNCHCORE_BOOTLOADER_COPIES.
+  add_executable(test_bootloader_copies tests/unit/test_bootloader_copies.c
+    bootloader/first_stage/stm32h7_first_stage.c
+    bootloader/src/bootloader_copies.c bootloader/src/bundle.c bootloader/src/bootloader_update.c
+    bootloader/src/boot_info.c update_lib/src/bundle_update.c update_lib/src/confirm_boot.c
+    update_lib/src/boot_info_read.c)
+  target_include_directories(test_bootloader_copies PRIVATE tests/fixtures)
+  target_compile_definitions(test_bootloader_copies PRIVATE
+    "LAUNCHCORE_CONFIG_FILE=\"copies_config.h\"" FIRST_STAGE_HOST_TEST
+    FIRST_STAGE_COPY_A=0x20000u FIRST_STAGE_COPY_B=0x22000u FIRST_STAGE_COPY_SIZE=0x2000u
+    FIRST_STAGE_RAM_BASE=0x24000000u FIRST_STAGE_HANDOFF=0xF0000000u)
+  target_link_libraries(test_bootloader_copies PRIVATE launchcore_update_lib)
+  add_test(NAME bootloader_copies COMMAND test_bootloader_copies)
+
   add_executable(test_delta_update tests/unit/test_delta_update.c)
   target_link_libraries(test_delta_update PRIVATE launchcore_update_lib)
   add_test(NAME delta_update COMMAND test_delta_update)
@@ -580,6 +603,9 @@ if(BUILD_TESTING)
   add_executable(test_xip_flash_writer tests/unit/test_xip_flash_writer.c)
   target_include_directories(test_xip_flash_writer PRIVATE update_lib/include bootloader/include)
   add_test(NAME xip_flash_writer COMMAND test_xip_flash_writer)
+  add_executable(test_fast_flash tests/unit/test_fast_flash.c update_lib/src/fast_flash.c)
+  target_include_directories(test_fast_flash PRIVATE update_lib/include bootloader/include)
+  add_test(NAME fast_flash COMMAND test_fast_flash)
   # Optional drivers (bootloader/drivers): portable logic against fakes.
   add_executable(test_hyperbus tests/unit/test_hyperbus.c
     bootloader/drivers/hyperbus/hyperbus_flash.c
@@ -610,12 +636,12 @@ if(BUILD_TESTING)
       test_image_header test_metadata test_slot_select test_streamed_update test_ab_slot_safety
       test_storage_dispatch test_legacy_storage_dispatch test_streamed_bootloader_update
       test_persist test_persist_strict test_persist_strict_write test_recovery
-      test_single_slot_install test_delta_update test_storage_route test_storage_lazy_erase
+      test_single_slot_install test_bundle_split test_delta_update test_storage_route test_storage_lazy_erase
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
       test_ed25519 test_ed25519_compact test_signing test_signing_compact test_signing_nosign test_provision_nosign test_provision_signing
       test_lcrp_external_flash
-      test_boot_info test_xip_flash_writer test_persist_strict_repair test_persist_flash_word
+      test_boot_info test_xip_flash_writer test_fast_flash test_persist_strict_repair test_persist_flash_word
       test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed
       test_crc32_stm32_ahb1 test_crc32_stm32_h7 test_signing_hwcrc test_recovery_lcrp_hwcrc)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)

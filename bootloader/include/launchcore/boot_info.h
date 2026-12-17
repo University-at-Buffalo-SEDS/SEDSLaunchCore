@@ -34,6 +34,11 @@
 #define LAUNCHCORE_BOOT_INFO_FLAG_CONFIRMED (1u << 1) /* booted slot is the confirmed image */
 #define LAUNCHCORE_BOOT_INFO_FLAG_XIP (1u << 2)       /* image executes in place */
 
+/* Two bootloader copies (launchcore/bootloader_copies.h); all zero without. */
+#define LAUNCHCORE_BOOT_INFO_FLAG_TWO_COPIES (1u << 3) /* a first stage started the bootloader */
+#define LAUNCHCORE_BOOT_INFO_FLAG_COPY_B (1u << 4)     /* copy B runs, else A */
+#define LAUNCHCORE_BOOT_INFO_FLAG_COPY_TRIAL (1u << 5) /* on its trial start */
+
 /* ext_mem_flags: bits 0..15 are LaunchCore's, bits 16..31 are board-defined. */
 #define LAUNCHCORE_BOOT_INFO_EXT_RAM_OK (1u << 0)
 #define LAUNCHCORE_BOOT_INFO_EXT_FLASH_OK (1u << 1)

@@ -3,6 +3,9 @@
 #include "launchcore/image.h"
 #include "launchcore/storage.h"
 #include "launchcore/update_status.h"
+#if LAUNCHCORE_BOOTLOADER_COPIES
+#include "launchcore/bootloader_copies.h"
+#endif
 #include <stddef.h>
 #include <string.h>
 
@@ -50,15 +53,46 @@ static void reject_bundle(launchcore_metadata_t *md, launchcore_update_reason_t 
     (void)launchcore_metadata_commit(md);
 }
 
+/* After a trial start the staged bundle lies in the copy that runs, after a
+ * failed one in the other copy. */
+static bool is_bootloader_staging(const launchcore_storage_layout_t *layout, uint32_t base)
+{
+    return base == layout->bootloader_staging_base ||
+        (layout->bootloader_copy_base[0] != 0u &&
+         (base == layout->bootloader_copy_base[0] || base == layout->bootloader_copy_base[1]));
+}
+
+#if LAUNCHCORE_BOOTLOADER_COPIES
+/* The new bootloader ran on trial but this start is an ordinary one. Either it
+ * was kept and only the record of that is missing, or it failed. */
+static void finish_bootloader_trial(launchcore_metadata_t *md)
+{
+    if (md->update_kind != LAUNCHCORE_UPDATE_KIND_BOOTLOADER ||
+        md->update_result != LAUNCHCORE_UPDATE_RESULT_VALIDATED || launchcore_bootloader_copies_started().trial) return;
+    launchcore_bundle_header_t bundle;
+    bool kept = is_bootloader_staging(launchcore_storage_driver()->layout(), md->staged_bundle_base) &&
+        launchcore_storage_driver()->read(md->staged_bundle_base, &bundle, sizeof(bundle)) == LAUNCHCORE_STORAGE_OK &&
+        launchcore_bundle_header_is_valid(&bundle, md->staged_bundle_size) &&
+        bundle.bootloader_version <= LAUNCHCORE_BOOTLOADER_VERSION;
+    md->update_result = kept ? LAUNCHCORE_UPDATE_RESULT_SUCCESS : LAUNCHCORE_UPDATE_RESULT_FAILED;
+    md->update_reason = kept ? LAUNCHCORE_UPDATE_REASON_NONE : LAUNCHCORE_UPDATE_REASON_NOT_CONFIRMED;
+    (void)launchcore_metadata_commit(md);
+}
+#endif
+
 bool launchcore_process_staged_bundle(launchcore_metadata_t *md)
 {
     uint32_t bundle_flags = LAUNCHCORE_METADATA_FLAG_BOOTLOADER_UPDATE_PENDING |
         LAUNCHCORE_METADATA_FLAG_BOOTLOADER_UPDATE_CONTINUE_APP;
-    if (md == NULL || (md->flags & bundle_flags) == 0u) return true;
+    if (md == NULL) return true;
+#if LAUNCHCORE_BOOTLOADER_COPIES
+    finish_bootloader_trial(md);
+#endif
+    if ((md->flags & bundle_flags) == 0u) return true;
     const launchcore_storage_layout_t *layout = launchcore_storage_driver()->layout();
     bool in_app_staging = md->staged_bundle_base == layout->app_staging_base &&
         md->staged_bundle_size <= layout->app_staging_size;
-    bool in_bootloader_staging = md->staged_bundle_base == layout->bootloader_staging_base &&
+    bool in_bootloader_staging = is_bootloader_staging(layout, md->staged_bundle_base) &&
         md->staged_bundle_size <= layout->bootloader_staging_size;
     launchcore_bundle_header_t bundle;
     if ((!in_app_staging && !in_bootloader_staging) ||
@@ -87,7 +121,13 @@ bool launchcore_process_staged_bundle(launchcore_metadata_t *md)
             manifest.required_new_bootloader_version = bundle.bootloader_version;
             manifest.manifest_crc32 = launchcore_bootloader_update_manifest_crc(&manifest);
             (void)launchcore_bootloader_update_apply_staged(&manifest);
-            return false;
+            /* Back here: either a reset is due, or the bundle was refused and
+             * the record says so. Then go on with what is installed. */
+            launchcore_metadata_t after;
+            if (launchcore_metadata_read_latest(&after) != LAUNCHCORE_METADATA_OK ||
+                (after.flags & bundle_flags) != 0u) return false;
+            *md = after;
+            return true;
         }
         md->flags &= ~LAUNCHCORE_METADATA_FLAG_BOOTLOADER_UPDATE_PENDING;
         md->flags |= LAUNCHCORE_METADATA_FLAG_BOOTLOADER_UPDATE_CONTINUE_APP;
@@ -123,6 +163,10 @@ bool launchcore_process_staged_bundle(launchcore_metadata_t *md)
             md->update_kind = LAUNCHCORE_UPDATE_KIND_BOOTLOADER;
             md->update_attempted = 1u;
             md->update_result = LAUNCHCORE_UPDATE_RESULT_SUCCESS;
+#if LAUNCHCORE_BOOTLOADER_COPIES
+            /* launchcore_confirm_boot() makes it a success. */
+            if (launchcore_bootloader_copies_started().trial) md->update_result = LAUNCHCORE_UPDATE_RESULT_VALIDATED;
+#endif
             md->update_reason = LAUNCHCORE_UPDATE_REASON_NONE;
         }
         if (launchcore_metadata_commit(md) != LAUNCHCORE_METADATA_OK) return false;

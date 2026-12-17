@@ -203,7 +203,8 @@ endfunction()
 #     [REGIONS "NAME:ATTR:ORIGIN:LENGTH" ...]   # default FIRMWARE_RAM = internal SRAM
 #     [DATA_REGION <name>] [STACK_REGION <name>]
 #     [ITCM_REGION <name> [ITCM_RESERVE <bytes>]] [DTCM_REGION <name>]
-#     [DMA_REGION <name>] [EXT_RAM_REGION <name>]
+#     [DMA_REGION <name>] [EXT_RAM_REGION <name>] [FLASH_CODE_REGION <name>]
+#     [FAST_OBJECTS <archive:member>...] [FLASH_OBJECTS <archive:member>...]
 #     [BOOT_INFO_REGION <name>] [BOOT_INFO_ADDRESS <addr>] [BOOT_INFO_SIZE <bytes>]
 #     [HEAP_SIZE <bytes>] [STACK_SIZE <bytes>]
 #     [SECTIONS_INCLUDE <file.ld> ...]
@@ -217,13 +218,16 @@ endfunction()
 # a misaligned table fails the configure step. Any
 # <prefix>_VECTOR_TABLE (slot A) or <prefix>_SLOT_<S>_VECTOR_TABLE that the
 # BSP defines must agree with it. docs/memory_maps.md documents the sections.
+# FLASH_CODE_REGION holds the LAUNCHCORE_FLASH_FAST functions; FAST_OBJECTS and
+# FLASH_OBJECTS move whole object files, e.g. "*libm*.a:*sinf*", to the fast
+# regions (docs/fast_functions.md).
 function(launchcore_generate_slot_linker_scripts)
   set(one_value_args BSP_CONFIG LAYOUT_PREFIX OUTPUT_DIRECTORY CPU HEADER_SIZE
       VECTOR_ALIGNMENT VECTOR_COUNT DATA_REGION STACK_REGION ITCM_REGION ITCM_RESERVE
-      DTCM_REGION DMA_REGION EXT_RAM_REGION BOOT_INFO_REGION BOOT_INFO_ADDRESS
+      DTCM_REGION DMA_REGION EXT_RAM_REGION FLASH_CODE_REGION BOOT_INFO_REGION BOOT_INFO_ADDRESS
       BOOT_INFO_SIZE HEAP_SIZE STACK_SIZE OUT_APPLICATION_SCRIPTS
       OUT_BOOTLOADER_SCRIPT OUT_HEADER_SIZE OUT_VECTOR_TABLES)
-  set(multi_value_args SLOTS REGIONS SECTIONS_INCLUDE)
+  set(multi_value_args SLOTS REGIONS SECTIONS_INCLUDE FAST_OBJECTS FLASH_OBJECTS)
   cmake_parse_arguments(SL "" "${one_value_args}" "${multi_value_args}" ${ARGN})
   if(SL_UNPARSED_ARGUMENTS)
     message(FATAL_ERROR
@@ -331,7 +335,7 @@ function(launchcore_generate_slot_linker_scripts)
   if(NOT SL_STACK_REGION)
     set(SL_STACK_REGION "${SL_DATA_REGION}")
   endif()
-  foreach(role DATA STACK ITCM DTCM DMA EXT_RAM BOOT_INFO)
+  foreach(role DATA STACK ITCM DTCM DMA EXT_RAM FLASH_CODE BOOT_INFO)
     if(SL_${role}_REGION AND NOT SL_${role}_REGION IN_LIST region_names)
       message(FATAL_ERROR "${role}_REGION '${SL_${role}_REGION}' is not one of the REGIONS")
     endif()
@@ -413,6 +417,15 @@ function(launchcore_generate_slot_linker_scripts)
   set(LC_data_region "${SL_DATA_REGION}")
   set(LC_stack_region "${SL_STACK_REGION}")
   set(LC_text_extra "")
+  foreach(kind FAST FLASH)
+    set(${kind}_objects "")
+    string(TOLOWER "${kind}" section)
+    set(${kind}_unwind "    *(.ARM.exidx.${section}_text* .ARM.extab.${section}_text*)\n")
+    foreach(object IN LISTS SL_${kind}_OBJECTS)
+      string(APPEND ${kind}_objects "    ${object}(.text .text.* .rodata .rodata.*)\n")
+      string(APPEND ${kind}_unwind "    ${object}(.ARM.exidx* .ARM.extab*)\n")
+    endforeach()
+  endforeach()
   set(LC_data_extra "")
   set(LC_bss_extra "")
   set(LC_asserts "")
@@ -432,14 +445,48 @@ function(launchcore_generate_slot_linker_scripts)
     . = ALIGN(8); __itcm_end = .;
   } > ${SL_ITCM_REGION} AT > FIRMWARE_FLASH
   __itcm_load = LOADADDR(.itcm_text);
+  /* LAUNCHCORE_FAST functions, copied in the same way. Before .text, so that
+   * the object patterns match first. Their C++ and Rust unwind tables cannot
+   * reach from the slot to here and are dropped. */
+  /DISCARD/ :
+  {
+${FAST_unwind}  }
+  .fast_text :
+  {
+    . = ALIGN(8); __fast_text_start = .;
+    *(.fast_text) *(.fast_text.*)
+${FAST_objects}    . = ALIGN(8); __fast_text_end = .;
+  } > ${SL_ITCM_REGION} AT > FIRMWARE_FLASH
+  __fast_text_load = LOADADDR(.fast_text);
 ")
   else()
-    set(LC_text_extra "    *(.itcm_text) *(.itcm_text*)\n")
+    string(APPEND LC_text_extra "    *(.itcm_text) *(.itcm_text*) *(.fast_text) *(.fast_text.*)\n")
     set(LC_itcm_section
 "  PROVIDE(__itcm_start = _etext);
   PROVIDE(__itcm_end = _etext);
   PROVIDE(__itcm_load = _etext);
 ")
+  endif()
+  if(SL_FLASH_CODE_REGION)
+    set(LC_flash_code_section
+"  /* LAUNCHCORE_FLASH_FAST functions: run from ${SL_FLASH_CODE_REGION}, where
+   * launchcore_fast_flash_install() puts them. Without unwind tables. */
+  /DISCARD/ :
+  {
+${FLASH_unwind}  }
+  .flash_text :
+  {
+    . = ALIGN(32); __flash_text_start = .;
+    *(.flash_text) *(.flash_text.*)
+${FLASH_objects}    . = ALIGN(32); __flash_text_end = .;
+  } > ${SL_FLASH_CODE_REGION} AT > FIRMWARE_FLASH
+  __flash_text_load = LOADADDR(.flash_text);
+  __flash_text_region_start = ORIGIN(${SL_FLASH_CODE_REGION});
+  __flash_text_region_end = ORIGIN(${SL_FLASH_CODE_REGION}) + LENGTH(${SL_FLASH_CODE_REGION});
+")
+  else()
+    string(APPEND LC_text_extra "    *(.flash_text) *(.flash_text.*)\n")
+    set(LC_flash_code_section "")
   endif()
   if(SL_DTCM_REGION)
     set(LC_dtcm_data_section
@@ -655,5 +702,48 @@ function(launchcore_add_memory_report)
       --total-flash "${REPORT_TOTAL_FLASH_SIZE}"
       --ram-capacity "${REPORT_RAM_CAPACITY}"
     DEPENDS ${REPORT_BOOTLOADER_TARGET} ${REPORT_APPLICATION_TARGET}
+    VERBATIM)
+endfunction()
+
+# First stage for two bootloader copies (docs/two_bootloader_copies.md).
+#
+#   launchcore_add_first_stage(<target>
+#     COPY_A <addr> COPY_B <addr> COPY_SIZE <bytes>   flash sectors of the copies
+#     RAM_BASE <addr>       where the bootloader is loaded and runs
+#     HANDOFF <addr>        LAUNCHCORE_FIRST_STAGE_HANDOFF
+#     STACK <addr>          top of the first stage's own small stack (not in RAM_BASE..)
+#     [BASE <addr>]         default 0x08000000
+#     [CPU <cpu>])          default cortex-m7
+#
+# Makes <target>.bin next to the ELF. STM32H72x/73x.
+function(launchcore_add_first_stage target)
+  cmake_parse_arguments(FS "" "COPY_A;COPY_B;COPY_SIZE;RAM_BASE;HANDOFF;STACK;BASE;CPU" "" ${ARGN})
+  foreach(_arg COPY_A COPY_B COPY_SIZE RAM_BASE HANDOFF STACK)
+    if("${FS_${_arg}}" STREQUAL "")
+      message(FATAL_ERROR "launchcore_add_first_stage requires ${_arg}")
+    endif()
+  endforeach()
+  if(NOT FS_BASE)
+    set(FS_BASE 0x08000000)
+  endif()
+  if(NOT FS_CPU)
+    set(FS_CPU cortex-m7)
+  endif()
+  set(_dir "${_LAUNCHCORE_ROOT_DIR}/bootloader/first_stage")
+  add_executable(${target} "${_dir}/stm32h7_first_stage.c")
+  target_include_directories(${target} PRIVATE "${_LAUNCHCORE_ROOT_DIR}/bootloader/include")
+  set(_defs)
+  foreach(_arg COPY_A COPY_B COPY_SIZE RAM_BASE HANDOFF STACK)
+    list(APPEND _defs "FIRST_STAGE_${_arg}=${FS_${_arg}}u")
+  endforeach()
+  target_compile_definitions(${target} PRIVATE ${_defs})
+  # The same code in every build type.
+  target_compile_options(${target} PRIVATE -mcpu=${FS_CPU} -mthumb -O1 -g0 -ffreestanding -fno-builtin
+    -fno-tree-loop-distribute-patterns -fno-unwind-tables -fno-asynchronous-unwind-tables -Wall -Wextra)
+  target_link_options(${target} PRIVATE -mcpu=${FS_CPU} -mthumb -nostdlib -nostartfiles
+    -T "${_dir}/first_stage.ld" "-Wl,--defsym=FIRST_STAGE_BASE=${FS_BASE}" "-Wl,--build-id=none")
+  set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${_dir}/first_stage.ld")
+  add_custom_command(TARGET ${target} POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${target}> "$<TARGET_FILE_DIR:${target}>/${target}.bin"
     VERBATIM)
 endfunction()

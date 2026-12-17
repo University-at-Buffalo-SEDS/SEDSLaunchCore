@@ -3,6 +3,11 @@
 LaunchCore supports bootloader updates as a separate staged flow from normal
 application A/B updates.
 
+This page describes boards with one bootloader in sector 0. With two copies the
+new one starts on trial and the old one stays as the way back:
+[two_bootloader_copies.md](two_bootloader_copies.md). Staging, signatures and the
+update API are the same.
+
 1. The application downloads a bundle containing a bootloader image, a
    bootloader-update manifest, and the next application image.
 2. The application writes the bootloader image and app image to staging storage
@@ -22,6 +27,23 @@ bundles. Use `launchcore_bundle_update_begin/write/finish` in userspace and
 `tools/mkbundle.py` when packaging. A combined bundle installs a bootloader only
 when its version is newer than `LAUNCHCORE_BOOTLOADER_VERSION`; application
 installation is deferred until after the bootloader reset boundary.
+
+Where a bundle goes depends on the board's storage layout:
+
+| Layout | What the streamed API does |
+|---|---|
+| `app_staging_size` is not 0 | Stores the whole bundle in the application staging area. The bootloader takes it apart after the reset. |
+| A/B slots, `app_staging_size` is 0 | Takes the bundle apart while it arrives: the application goes straight to the inactive slot, the bootloader to the bootloader staging area. `finish` validates both and arms them in one metadata commit, so either both are pending or neither is. Works with every 3.x bootloader. |
+
+In the second case the application image must be linked for the inactive slot
+(a wrong one is refused as soon as its header has arrived), so a release needs
+one combined bundle per slot. Write sizes must be multiples of the flash write
+unit except for the last; artifacts start at multiples of 256 bytes.
+
+"Newer" compares with the bootloader that is running, taken from the boot-info
+block (`LAUNCHCORE_BOOT_INFO_ENABLE`). Without that block it is the
+`LAUNCHCORE_BOOTLOADER_VERSION` the application was built with, which is wrong
+when only the application has been updated since.
 
 The bootloader image and application image intentionally use separate trust
 decisions. A valid application signature must not authorize bootloader code, and

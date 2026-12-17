@@ -8,7 +8,9 @@
 #     so GCC never turns a RAM-resident loop into a libc call.
 #
 #   launchcore_add_system_xip(<target>)
-#     Adds update_lib/src/system_xip.c (SystemInit for XIP applications).
+#     Adds update_lib/src/system_xip.c (SystemInit for XIP applications), which
+#     also loads the fast functions of launchcore/fast.h, and
+#     update_lib/src/fast_flash.c.
 #
 #   launchcore_check_section_isolation(<target>
 #       SECTIONS <section>... [FORBID <lo-hi>...] [SELF_CONTAINED]
@@ -39,7 +41,12 @@ function(launchcore_add_xip_flash_writer target)
 endfunction()
 
 function(launchcore_add_system_xip target)
-  target_sources(${target} PRIVATE "${_LAUNCHCORE_XIP_ROOT}/update_lib/src/system_xip.c")
+  target_sources(${target} PRIVATE
+    "${_LAUNCHCORE_XIP_ROOT}/update_lib/src/system_xip.c"
+    "${_LAUNCHCORE_XIP_ROOT}/update_lib/src/fast_flash.c")
+  target_include_directories(${target} PRIVATE
+    "${_LAUNCHCORE_XIP_ROOT}/update_lib/include"
+    "${_LAUNCHCORE_XIP_ROOT}/bootloader/include")
 endfunction()
 
 function(launchcore_check_section_isolation target)

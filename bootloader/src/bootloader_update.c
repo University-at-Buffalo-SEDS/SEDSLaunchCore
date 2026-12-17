@@ -1,10 +1,15 @@
 #include "launchcore/bootloader_update.h"
+#include "launchcore/config.h"
 #include "launchcore/image.h"
 #include "launchcore/metadata.h"
 #include "launchcore/platform.h"
 #include "launchcore/signing.h"
 #include "launchcore/storage.h"
 #include "launchcore/update_status.h"
+#if LAUNCHCORE_BOOTLOADER_COPIES
+#include "launchcore/bootloader_copies.h"
+#include "launchcore/first_stage.h"
+#endif
 #include <stddef.h>
 #include <string.h>
 
@@ -107,6 +112,14 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_apply_staged(
         return status;
     }
 
+    launchcore_update_reason_t refused = LAUNCHCORE_UPDATE_REASON_FLASH;
+#if LAUNCHCORE_BOOTLOADER_COPIES
+    const launchcore_storage_layout_t *layout = launchcore_storage_driver()->layout();
+    if (layout->bootloader_staging_size != 0u &&
+        launchcore_bootloader_copy_marked(manifest->bootloader_image_addr - LAUNCHCORE_COPY_IMAGE_OFFSET,
+            layout->bootloader_staging_size, LAUNCHCORE_COPY_TRIED_AT(layout->bootloader_staging_size),
+            LAUNCHCORE_COPY_TRIED)) refused = LAUNCHCORE_UPDATE_REASON_NOT_CONFIRMED;
+#endif
     if (!platform_flash_bootloader_image(manifest->bootloader_image_addr, manifest->bootloader_image_size)) {
         launchcore_metadata_t failed;
         (void)launchcore_metadata_read_latest(&failed);
@@ -115,7 +128,7 @@ launchcore_bootloader_update_status_t launchcore_bootloader_update_apply_staged(
         failed.update_kind = LAUNCHCORE_UPDATE_KIND_BOOTLOADER;
         failed.update_attempted = 1u;
         failed.update_result = LAUNCHCORE_UPDATE_RESULT_FAILED;
-        failed.update_reason = LAUNCHCORE_UPDATE_REASON_FLASH;
+        failed.update_reason = (uint8_t)refused;
         (void)launchcore_metadata_commit(&failed);
         return LAUNCHCORE_BOOTLOADER_UPDATE_ERR_STORAGE;
     }

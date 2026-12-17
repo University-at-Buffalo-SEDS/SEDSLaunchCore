@@ -31,11 +31,14 @@ from __future__ import annotations
 import argparse
 import binascii
 import hashlib
+import io
+import json
 import shlex
 import struct
 import subprocess
 import sys
 import time
+import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -149,6 +152,24 @@ def parse_image_header(image: bytes, verify_payload: bool = True) -> ImageHeader
         if hashlib.sha256(payload).digest() != header.image_sha256:
             raise RecoveryError("LaunchCore image payload SHA-256 mismatch")
     return header
+
+
+def image_bytes(data: bytes) -> bytes:
+    """Recovery installs slot A: take that image out of a .seds package (docs/seds_package.md)."""
+    if data[:4] != b"PK\x03\x04":
+        return data
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            manifest = json.loads(package.read("manifest.json"))
+            if manifest["format"] != 1:
+                raise RecoveryError(f"unsupported package format {manifest['format']}")
+            member = manifest["images"]["A"]
+            image = package.read(member)
+            if hashlib.sha256(image).hexdigest() != manifest["sha256"][member].lower():
+                raise RecoveryError(f"{member} does not match its SHA-256 in the package")
+            return image
+    except (KeyError, TypeError, AttributeError, ValueError, zipfile.BadZipFile) as error:
+        raise RecoveryError(f"damaged package: {error}") from error
 
 
 def check_image(image: bytes, slot_base: Optional[int] = None) -> ImageHeader:
@@ -483,7 +504,7 @@ def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Install a slot-A LaunchCore image through the bootloader's LCRP recovery link.")
     parser.add_argument("device", help="serial device of the recovery UART (e.g. /dev/ttyACM0)")
-    parser.add_argument("image", nargs="?", type=Path, help="packaged slot-A *.launchcore.img")
+    parser.add_argument("image", nargs="?", type=Path, help="packaged slot-A *.launchcore.img, or a .seds package")
     parser.add_argument("--baud", type=int, default=DEFAULT_BAUD)
     parser.add_argument("--slot-base", type=_int, default=None,
                         help="refuse images whose slot_base_addr differs (e.g. 0x08010000); "
@@ -526,7 +547,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     image = b""
     if args.image is not None:
         try:
-            image = args.image.read_bytes()
+            image = image_bytes(args.image.read_bytes())
             header = check_image(image, args.slot_base)
         except (OSError, RecoveryError) as error:
             print(f"refusing image: {error}", file=sys.stderr)

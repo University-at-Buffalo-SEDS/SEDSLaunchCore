@@ -28,7 +28,11 @@
 #include "launchcore/storage.h"
 
 #if defined(LAUNCHCORE_STM32H7_HW) && LAUNCHCORE_STM32H7_HW
+#if LAUNCHCORE_BOOTLOADER_COPIES
+#include "launchcore/bootloader_copies.h"
+#else
 #include "launchcore/drivers/stm32h7_selfupdate.h"
+#endif
 #include "stm32h7xx.h"
 #define H7_HW 1
 #else
@@ -227,7 +231,13 @@ bool launchcore_platform_device_uid(uint8_t uid[LAUNCHCORE_PROVISION_UID_SIZE])
 
 bool platform_flash_bootloader_image(uint32_t source_addr, uint32_t image_size)
 {
-#if H7_HW
+#if H7_HW && LAUNCHCORE_BOOTLOADER_COPIES
+    /* Nothing to rewrite: it is in the other copy already. Start that once; the
+     * first stage comes back to this one unless the application confirms it. */
+    if (!launchcore_bootloader_copy_request_trial(source_addr, image_size)) return false;
+    NVIC_SystemReset();
+    return true;
+#elif H7_HW
     /* Staging and sector 0 share the single flash bank: the image is copied to
      * RAM and sector 0 is rewritten from RAM with interrupts masked. */
     static uint32_t s_new_bootloader[LAUNCHCORE_BOOTLOADER_SIZE / 4u] __attribute__((aligned(32)));
@@ -240,7 +250,7 @@ bool platform_flash_bootloader_image(uint32_t source_addr, uint32_t image_size)
         .stack = boot_stack,
         .stack_count = 1u,
         .buffer = s_new_bootloader,
-        .attempts = 1u,
+        .attempts = 3u,
     };
     return launchcore_stm32h7_flash_bootloader_image(&cfg, source_addr, image_size);
 #else
