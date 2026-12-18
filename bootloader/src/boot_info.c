@@ -3,6 +3,9 @@
 #if LAUNCHCORE_BOOTLOADER_COPIES
 #include "launchcore/bootloader_copies.h"
 #endif
+#if LAUNCHCORE_THERMAL
+#include "launchcore/thermal.h"
+#endif
 #include <string.h>
 
 void launchcore_boot_info_init(launchcore_boot_info_t *info)
@@ -14,6 +17,10 @@ void launchcore_boot_info_init(launchcore_boot_info_t *info)
     info->size = (uint16_t)sizeof(*info);
     info->bootloader_version = LAUNCHCORE_BOOTLOADER_VERSION;
     info->booted_slot = (uint8_t)LAUNCHCORE_SLOT_NONE;
+#if LAUNCHCORE_BOOT_INFO_THERMAL_FIELDS
+    info->thermal_temp_dc = INT16_MIN;
+    info->thermal_max_dc = INT16_MIN;
+#endif
 }
 
 void launchcore_boot_info_set_boot(launchcore_boot_info_t *info, const launchcore_metadata_t *md,
@@ -51,11 +58,17 @@ bool launchcore_boot_info_set_board_data(launchcore_boot_info_t *info, uint32_t 
 
 bool launchcore_boot_info_write(void *dst, size_t capacity, launchcore_boot_info_t *info)
 {
-    if (dst == NULL || info == NULL || capacity < sizeof(*info)) return false;
-    info->size = (uint16_t)sizeof(*info);
+    if (dst == NULL || info == NULL || capacity < LAUNCHCORE_BOOT_INFO_SIZE_V1_0) return false;
+    /* Without the thermal fields, or in a region made for the 1.0 block, the
+     * 1.0 part goes out as minor version 0: readers take any size from the 1.0
+     * size up. */
+    const bool v1_1 = LAUNCHCORE_BOOT_INFO_THERMAL_FIELDS && capacity >= sizeof(*info);
+    const size_t size = v1_1 ? sizeof(*info) : LAUNCHCORE_BOOT_INFO_SIZE_V1_0;
+    info->size = (uint16_t)size;
+    info->version_minor = v1_1 ? (uint8_t)LAUNCHCORE_BOOT_INFO_VERSION_MINOR : 0u;
     info->crc32 = 0u;
-    info->crc32 = launchcore_boot_info_crc(info, sizeof(*info));
-    memcpy(dst, info, sizeof(*info));
+    info->crc32 = launchcore_boot_info_crc(info, size);
+    memcpy(dst, info, size);
     return true;
 }
 
@@ -73,6 +86,15 @@ void launchcore_boot_info_publish(const launchcore_metadata_t *md, launchcore_sl
         if (copies.running == 1) info.boot_flags |= LAUNCHCORE_BOOT_INFO_FLAG_COPY_B;
         if (copies.trial) info.boot_flags |= LAUNCHCORE_BOOT_INFO_FLAG_COPY_TRIAL;
     }
+#endif
+#if LAUNCHCORE_THERMAL
+    launchcore_thermal_boot_status_t thermal;
+    launchcore_thermal_boot_status(&thermal);
+    info.thermal_temp_dc = thermal.temp_dc;
+    info.thermal_max_dc = thermal.max_dc;
+    info.thermal_step = thermal.step;
+    info.thermal_steps = thermal.steps;
+    info.thermal_flags = thermal.flags;
 #endif
 #if LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK
     platform_boot_info_fill(&info);

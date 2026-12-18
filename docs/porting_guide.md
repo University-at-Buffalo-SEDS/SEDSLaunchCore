@@ -360,6 +360,7 @@ path: it silently drops options added upstream.
 | `LAUNCHCORE_PROVISION_MAX_SIZE` | `1024u` | Largest provisioning blob ([provisioning.md](provisioning.md)). |
 | `LAUNCHCORE_BOOT_INFO_ENABLE` | `0` | Write the boot-info block before the jump (`docs/boot_info.md`); needs `bootloader/src/boot_info.c`. |
 | `LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK` | `0` | Call `platform_boot_info_fill()` to add external-memory status and board data. |
+| `LAUNCHCORE_THERMAL` | `0` | Thermal protection in the bootloader: compile `bootloader/src/thermal_boot.c` and supply the `platform_thermal_*` hooks (`docs/thermal.md`). |
 | `LAUNCHCORE_BOOT_INFO_REGION_SIZE` | `128u` | Bytes reserved for the block; match the linker generator's `BOOT_INFO_SIZE`. |
 | `LAUNCHCORE_BOOT_INFO_ADDR` | unset | Fixed block address; unset uses the linker symbol `__launchcore_boot_info_start`. |
 

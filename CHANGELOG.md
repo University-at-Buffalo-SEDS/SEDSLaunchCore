@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+Additive and off by default: a board that does not set the new option builds
+the same bootloader as with 3.2.0. Applications of 3.2.0 read the new boot-info
+block as before.
+
+- Thermal protection (`LAUNCHCORE_THERMAL`, `docs/thermal.md`): a governor that
+  slows the chip as it heats (90 C), holds it at or below its limit (100 C) and
+  speeds it up again as it cools (85 C), and powers it down at 115 C. The
+  bootloader runs it from before the clocks go up, through update installs and
+  recovery, and goes back to Standby while the chip is still hot after a
+  thermal power-down. The governor is in the core library for applications too.
+  STM32H7 support in the stm32h7_external_basic template: DTS, half-speed CPU
+  with unchanged bus clocks, pauses, Standby with a watchdog wake-up.
+- Boot-info 1.1 (`docs/boot_info.md`): the bootloader's thermal state (last and
+  hottest temperature, step, flags) appended after the 1.0 fields. A 96-byte
+  reservation still gets the 1.0 part.
+
 ## 3.2.0
 
 Additive and off by default: a board that does not use the new option builds

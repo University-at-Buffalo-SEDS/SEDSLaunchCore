@@ -354,7 +354,8 @@ function(launchcore_generate_slot_linker_scripts)
       set(boot_info_size 128)
     endif()
     math(EXPR boot_info_misalign "${boot_info_size} % 8")
-    # launchcore_boot_info_t (docs/boot_info.md) is 96 bytes.
+    # launchcore_boot_info_t (docs/boot_info.md) is 96 bytes in version 1.0 and
+    # 104 in 1.1; a 96-byte region gets the 1.0 part only.
     if(boot_info_size LESS 96 OR NOT boot_info_misalign EQUAL 0)
       message(FATAL_ERROR "BOOT_INFO_SIZE must be a multiple of 8 and at least 96 bytes")
     endif()

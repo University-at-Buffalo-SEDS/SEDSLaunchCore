@@ -6,7 +6,7 @@ external memories came up, and board-specific parameters it probed. The record
 lives in a no-init RAM block that both images agree on. It is opt-in and costs
 nothing when `LAUNCHCORE_BOOT_INFO_ENABLE` is 0 (the default).
 
-## Layout (version 1.0, 96 bytes)
+## Layout (version 1.1, 104 bytes)
 
 `launchcore_boot_info_t` in `launchcore/boot_info.h`, little-endian, natural
 alignment:
@@ -15,7 +15,7 @@ alignment:
 | --- | --- | --- |
 | 0 | `magic` | `0x4942434C` ("LCBI" in memory) |
 | 4 | `version_major` | 1; a reader rejects any other major version |
-| 5 | `version_minor` | 0; later minors only append fields |
+| 5 | `version_minor` | 1 (1.0 bootloaders write 0); later minors only append fields |
 | 6 | `size` | bytes written, all covered by `crc32` |
 | 8 | `crc32` | `launchcore_crc32` of `[0, size)` with this field taken as zero |
 | 12 | `bootloader_version` | `LAUNCHCORE_BOOTLOADER_VERSION` |
@@ -31,6 +31,24 @@ alignment:
 | 40 | `board_tag` | identifies the layout of `board_data`; 0 = unused |
 | 44 | `board_data[32]` | board-specific bytes |
 | 76 | `reserved[5]` | zero |
+| 96 | `thermal_temp_dc` | 1.1: last chip temperature in tenths of a degree C; `INT16_MIN` = unreadable |
+| 98 | `thermal_max_dc` | 1.1: hottest reading in the bootloader; `INT16_MIN` = none |
+| 100 | `thermal_step` | 1.1: thermal step when the bootloader finished (it jumps at full speed) |
+| 101 | `thermal_steps` | 1.1: steps of the bootloader's model; 0 = not reported |
+| 102 | `thermal_flags` | 1.1: `LAUNCHCORE_THERMAL_FLAG_*`: bit 0 `ACTIVE`, 1 `SLOWED`, 2 `AFTER_SHUTDOWN`, 3 `UNREADABLE`, 4 `HOT` (`docs/thermal.md`) |
+| 103 | `thermal_reserved` | zero |
+
+A bootloader publishes 1.1 (minor version 1, 104 bytes) only with
+`LAUNCHCORE_BOOT_INFO_THERMAL_FIELDS=1` (default: `LAUNCHCORE_THERMAL`) and a
+reservation of at least 104 bytes; otherwise it publishes the 1.0 block
+(minor version 0, 96 bytes), as 3.2.0 did.
+
+The 1.1 fields are present when
+`launchcore_boot_info_has_field(&info, LAUNCHCORE_BOOT_INFO_SIZE_V1_1)`, and
+mean something when `thermal_flags` has `ACTIVE` (a bootloader built with
+`LAUNCHCORE_THERMAL=1`). A bootloader without thermal protection writes
+`INT16_MIN` temperatures and zero flags. A reservation of only 96 bytes gets
+the 1.0 part (`size` 96).
 
 ### Compatibility rules
 

@@ -117,6 +117,29 @@
 #define LAUNCHCORE_BOOTLOADER_COPIES 0
 #endif
 
+/* 1: thermal protection in the bootloader (docs/thermal.md, launchcore/thermal.h).
+ * Compile bootloader/src/thermal_boot.c and supply the platform_thermal_*
+ * hooks (the stm32h7_external_basic template has them for the STM32H7). */
+#ifndef LAUNCHCORE_THERMAL
+#define LAUNCHCORE_THERMAL 0
+#endif
+
+/* 1: at the critical temperature the bootloader powers the board down
+ * (platform_thermal_power_down()), and after a thermal power-down it goes back
+ * down while the chip is still at or above LAUNCHCORE_THERMAL_RESTART_DC.
+ * 0 (default): it only slows to the slowest step and carries on. A board that
+ * may power down only sometimes (a flight computer: never in flight) sets 1 and
+ * overrides platform_thermal_may_power_down(). */
+#ifndef LAUNCHCORE_THERMAL_POWER_DOWN
+#define LAUNCHCORE_THERMAL_POWER_DOWN 0
+#endif
+
+/* 1: boot-info carries the 1.1 thermal fields (104 bytes, minor version 1).
+ * 0: the 1.0 block (96 bytes), as before 3.3.0. Follows LAUNCHCORE_THERMAL. */
+#ifndef LAUNCHCORE_BOOT_INFO_THERMAL_FIELDS
+#define LAUNCHCORE_BOOT_INFO_THERMAL_FIELDS LAUNCHCORE_THERMAL
+#endif
+
 /* Bytes reserved for the block (the linker generators' BOOT_INFO_SIZE). Its
  * location is the linker symbol __launchcore_boot_info_start unless the board
  * defines LAUNCHCORE_BOOT_INFO_ADDR (e.g. 0x20000000u for H7 DTCM). */

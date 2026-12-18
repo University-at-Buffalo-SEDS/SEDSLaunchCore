@@ -16,6 +16,12 @@
  *   launchcore_board_recovery_requested()    recovery entry policy (H7: UART window)
  *   launchcore_board_recovery_deinit()       release the recovery transport
  *   launchcore_board_publish_boot_facts()    application hand-off (boot-info writer)
+ *
+ * Thermal protection (LAUNCHCORE_THERMAL=1, docs/thermal.md): the platform_thermal_*
+ * hooks below use the STM32H7 DTS, the half-speed CPU step and Standby
+ * (launchcore/drivers/stm32h7_thermal.h); they are weak, so a board can
+ * replace any of them. platform_feed_watchdog() runs the governor, so it keeps
+ * working through long erase, write and recovery work.
  */
 #include "board_config.h"
 #include "launchcore/drivers/app_vector.h"
@@ -26,6 +32,11 @@
 #include "launchcore/config.h"
 #include "launchcore/platform.h"
 #include "launchcore/storage.h"
+#if LAUNCHCORE_THERMAL
+#include "launchcore/drivers/cortex_m_dwt.h"
+#include "launchcore/drivers/stm32h7_thermal.h"
+#include "launchcore/thermal.h"
+#endif
 
 #if defined(LAUNCHCORE_STM32H7_HW) && LAUNCHCORE_STM32H7_HW
 #if LAUNCHCORE_BOOTLOADER_COPIES
@@ -121,6 +132,72 @@ void launchcore_template_feed_watchdog(void)
     platform_feed_watchdog();
 }
 
+static void feed_iwdg(void)
+{
+#if H7_HW
+    /* Harmless when IWDG1 has never been started (the application starts it). */
+    IWDG1->KR = 0xAAAAu;
+#endif
+}
+
+/* ------------------------------------------------------------------ thermal */
+#if LAUNCHCORE_THERMAL
+__attribute__((weak)) int16_t platform_thermal_read_dc(void)
+{
+#if H7_HW
+    return launchcore_stm32h7_dts_read_dc();
+#else
+    return LAUNCHCORE_THERMAL_UNREADABLE;
+#endif
+}
+
+__attribute__((weak)) void platform_thermal_set_clock_step(uint8_t clock_step)
+{
+#if H7_HW
+    launchcore_stm32h7_set_clock_step(clock_step);
+#else
+    (void)clock_step;
+#endif
+}
+
+/* The DWT cycle counter stops while the CPU sleeps in WFI: add the time slept.
+ * (With a debugger keeping the clock on in sleep, or another interrupt pending,
+ * this counts a little ahead: readings then only come earlier. A board that
+ * overrides one of these two hooks overrides both.) */
+static uint32_t s_thermal_slept_ms;
+
+__attribute__((weak)) void platform_thermal_pause_ms(uint32_t ms)
+{
+#if H7_HW
+    launchcore_stm32h7_pause_ms(ms, feed_iwdg);
+    s_thermal_slept_ms += ms;
+#else
+    (void)ms;
+#endif
+}
+
+__attribute__((weak)) uint32_t platform_thermal_millis(void)
+{
+    return launchcore_dwt_millis(SystemCoreClock) + s_thermal_slept_ms;
+}
+
+__attribute__((weak)) void platform_thermal_power_down(void)
+{
+#if H7_HW
+    launchcore_stm32h7_thermal_power_down();
+#endif
+}
+
+__attribute__((weak)) bool platform_thermal_take_shutdown_marker(void)
+{
+#if H7_HW
+    return launchcore_stm32h7_take_thermal_marker();
+#else
+    return false;
+#endif
+}
+#endif
+
 /* ------------------------------------------------------------------ hooks */
 
 void platform_early_init(void)
@@ -156,6 +233,9 @@ void platform_external_flash_init(void)
 void platform_deinit_before_jump(void)
 {
     platform_feed_watchdog();
+#if LAUNCHCORE_THERMAL && H7_HW
+    launchcore_stm32h7_dts_stop(); /* as after reset, for the application's own setup */
+#endif
     launchcore_board_recovery_deinit();
     if (g_hb_ram.ok) hb_ram_enter_mmap();
     if (g_hb_flash.probed) hb_flash_enter_mmap();
@@ -181,9 +261,9 @@ uint32_t platform_get_reset_reason(void)
 
 void platform_feed_watchdog(void)
 {
-#if H7_HW
-    /* Harmless when IWDG1 has never been started (the application starts it). */
-    IWDG1->KR = 0xAAAAu;
+    feed_iwdg();
+#if LAUNCHCORE_THERMAL
+    launchcore_thermal_boot_poll();
 #endif
 }
 

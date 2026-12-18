@@ -13,6 +13,12 @@
 #if LAUNCHCORE_BOOT_INFO_ENABLE
 #include "launchcore/boot_info.h"
 #endif
+#if LAUNCHCORE_THERMAL
+#include "launchcore/thermal.h"
+#define THERMAL_POLL() launchcore_thermal_boot_poll()
+#else
+#define THERMAL_POLL() ((void)0)
+#endif
 
 static bool reject_pending(launchcore_metadata_t *md, launchcore_slot_id_t slot,
     launchcore_update_reason_t reason)
@@ -59,9 +65,17 @@ static int enter_recovery(void)
 int main(void)
 {
     platform_early_init();
+#if LAUNCHCORE_THERMAL
+    /* Before the clocks go up: still too hot after a thermal power-down? */
+    launchcore_thermal_boot_check();
+#endif
     platform_clock_init();
+#if LAUNCHCORE_THERMAL
+    launchcore_thermal_boot_start();
+#endif
     platform_external_ram_init();
     platform_external_flash_init();
+    THERMAL_POLL();
     if (launchcore_storage_init() != LAUNCHCORE_STORAGE_OK) {
         return enter_recovery();
     }
@@ -69,14 +83,18 @@ int main(void)
     const launchcore_storage_driver_t *storage = launchcore_storage_driver();
     launchcore_metadata_t md;
     (void)launchcore_metadata_read_latest(&md);
+    THERMAL_POLL();
     if (!launchcore_process_staged_bundle(&md)) {
         return enter_recovery();
     }
+    THERMAL_POLL();
     launchcore_delta_status_t delta_status = launchcore_process_delta_update(&md);
     if (delta_status == LAUNCHCORE_DELTA_RETRY) {
         return enter_recovery();
     }
+    THERMAL_POLL();
     launchcore_app_install_status_t install_status = launchcore_install_staged_application(&md);
+    THERMAL_POLL();
     if (install_status == LAUNCHCORE_APP_INSTALL_RETRY) {
         return enter_recovery();
     }
@@ -115,7 +133,9 @@ int main(void)
         launchcore_image_header_t header;
         bool pending = md.pending_slot == (uint8_t)slot &&
             launchcore_metadata_slot_state(&md, slot) == LAUNCHCORE_SLOT_PENDING;
+        THERMAL_POLL();
         launchcore_update_reason_t failure_reason = launchcore_boot_check_slot(&md, slot, pending, &header);
+        THERMAL_POLL();
 
         if (failure_reason != LAUNCHCORE_UPDATE_REASON_NONE) {
             if (pending) {
@@ -143,6 +163,11 @@ int main(void)
         if ((header.image_flags & LAUNCHCORE_IMAGE_FLAG_XIP) != 0u) {
             (void)storage->enable_memory_mapped();
         }
+#if LAUNCHCORE_THERMAL
+        /* Full speed for the application's own clock setup; boot-info tells
+         * it the step the bootloader was at. */
+        launchcore_thermal_boot_finish();
+#endif
 #if LAUNCHCORE_BOOT_INFO_ENABLE
         launchcore_boot_info_publish(&md, slot, pending, &header);
 #endif

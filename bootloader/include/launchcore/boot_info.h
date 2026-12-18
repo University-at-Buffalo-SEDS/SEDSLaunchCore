@@ -26,7 +26,7 @@
 
 #define LAUNCHCORE_BOOT_INFO_MAGIC 0x4942434Cu /* "LCBI" in memory order */
 #define LAUNCHCORE_BOOT_INFO_VERSION_MAJOR 1u
-#define LAUNCHCORE_BOOT_INFO_VERSION_MINOR 0u
+#define LAUNCHCORE_BOOT_INFO_VERSION_MINOR 1u
 #define LAUNCHCORE_BOOT_INFO_BOARD_DATA_SIZE 32u
 
 /* boot_flags */
@@ -62,17 +62,30 @@ typedef struct {
     uint32_t ext_mem_flags;      /* LAUNCHCORE_BOOT_INFO_EXT_* */
     uint32_t board_tag;          /* identifies board_data's layout; 0 = unused */
     uint8_t board_data[LAUNCHCORE_BOOT_INFO_BOARD_DATA_SIZE];
-    uint32_t reserved[5];        /* zero; future minor versions append after this */
+    uint32_t reserved[5];        /* zero */
+    /* ---- 1.1: thermal protection (launchcore/thermal.h); present when
+     * launchcore_boot_info_has_field(info, LAUNCHCORE_BOOT_INFO_SIZE_V1_1),
+     * meaningful when thermal_flags has LAUNCHCORE_THERMAL_FLAG_ACTIVE. */
+    int16_t thermal_temp_dc;     /* last reading, tenths of a degree C; INT16_MIN = unreadable */
+    int16_t thermal_max_dc;      /* hottest reading in the bootloader; INT16_MIN = none */
+    uint8_t thermal_step;        /* governor step when the bootloader finished (it jumps at full speed) */
+    uint8_t thermal_steps;       /* steps of the bootloader's model, 0 = not reported */
+    uint8_t thermal_flags;       /* LAUNCHCORE_THERMAL_FLAG_* */
+    uint8_t thermal_reserved;    /* zero; future minor versions append after this */
 } launchcore_boot_info_t;
 
 #define LAUNCHCORE_BOOT_INFO_SIZE_V1_0 96u
+#define LAUNCHCORE_BOOT_INFO_SIZE_V1_1 104u
 
-_Static_assert(sizeof(launchcore_boot_info_t) == LAUNCHCORE_BOOT_INFO_SIZE_V1_0,
-               "launchcore_boot_info_t 1.0 layout is 96 bytes");
+_Static_assert(sizeof(launchcore_boot_info_t) == LAUNCHCORE_BOOT_INFO_SIZE_V1_1,
+               "launchcore_boot_info_t 1.1 layout is 104 bytes");
+_Static_assert(offsetof(launchcore_boot_info_t, thermal_temp_dc) == LAUNCHCORE_BOOT_INFO_SIZE_V1_0,
+               "1.1 fields follow the 1.0 layout");
 _Static_assert(offsetof(launchcore_boot_info_t, crc32) == 8u, "crc32 offset");
 _Static_assert(offsetof(launchcore_boot_info_t, board_data) == 44u, "board_data offset");
-_Static_assert(sizeof(launchcore_boot_info_t) <= LAUNCHCORE_BOOT_INFO_REGION_SIZE,
-               "LAUNCHCORE_BOOT_INFO_REGION_SIZE is smaller than launchcore_boot_info_t");
+/* A 96-byte region still works: the writer then stores the 1.0 part. */
+_Static_assert(LAUNCHCORE_BOOT_INFO_SIZE_V1_0 <= LAUNCHCORE_BOOT_INFO_REGION_SIZE,
+               "LAUNCHCORE_BOOT_INFO_REGION_SIZE is smaller than the 1.0 block");
 
 typedef enum {
     LAUNCHCORE_BOOT_INFO_OK = 0,
@@ -114,7 +127,8 @@ void launchcore_boot_info_set_boot(launchcore_boot_info_t *info, const launchcor
  * tag them; unused board_data bytes are zeroed. */
 bool launchcore_boot_info_set_board_data(launchcore_boot_info_t *info, uint32_t tag,
     const void *data, size_t len);
-/* Compute crc32 and copy the block to `dst` (capacity bytes available). */
+/* Compute crc32 and copy the block to `dst` (capacity bytes available). A
+ * capacity below the full size but at least the 1.0 size gets the 1.0 part. */
 bool launchcore_boot_info_write(void *dst, size_t capacity, launchcore_boot_info_t *info);
 /* main.c's single call before the jump (LAUNCHCORE_BOOT_INFO_ENABLE): init,
  * set_boot, reset reason, the board hook when

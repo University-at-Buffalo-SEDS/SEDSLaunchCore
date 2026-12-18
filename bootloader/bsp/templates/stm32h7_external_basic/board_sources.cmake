@@ -23,7 +23,9 @@ set(_lc_h7_platform
   "${_lc_drivers}/hyperbus/hyperbus_ram.c"
   "${_lc_drivers}/common/selfupdate.c"
   "${_lc_drivers}/cortex_m/dwt_tick.c"
-  "${_lc_drivers}/cortex_m/cortex_m7_cache.c")
+  "${_lc_drivers}/cortex_m/cortex_m7_cache.c"
+  "${_lc_drivers}/stm32h7/stm32h7_thermal.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/bootloader/src/thermal_boot.c")
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Generic" AND LAUNCHCORE_STM32H7_CMSIS_INCLUDE_DIRS)
   list(APPEND _lc_h7_storage

@@ -175,15 +175,50 @@ static void test_corruption_is_rejected(void)
 
     assert(launchcore_boot_info_parse(good, LAUNCHCORE_BOOT_INFO_SIZE_V1_0 - 1u, &out) ==
         LAUNCHCORE_BOOT_INFO_ERR_SIZE);
-    assert(launchcore_boot_info_parse(good, LAUNCHCORE_BOOT_INFO_SIZE_V1_0, &out) == LAUNCHCORE_BOOT_INFO_OK);
+    /* A 1.1 block needs its whole size in the reservation. */
+    assert(launchcore_boot_info_parse(good, LAUNCHCORE_BOOT_INFO_SIZE_V1_0, &out) == LAUNCHCORE_BOOT_INFO_ERR_SIZE);
+    assert(launchcore_boot_info_parse(good, LAUNCHCORE_BOOT_INFO_SIZE_V1_1, &out) == LAUNCHCORE_BOOT_INFO_OK);
     assert(launchcore_boot_info_parse(NULL, sizeof(block), &out) == LAUNCHCORE_BOOT_INFO_ERR_ARG);
     assert(launchcore_boot_info_parse(good, sizeof(good), NULL) == LAUNCHCORE_BOOT_INFO_ERR_ARG);
     assert(!launchcore_boot_info_write(block, LAUNCHCORE_BOOT_INFO_SIZE_V1_0 - 1u, &info));
 }
 
+/* 1.1 thermal fields: present in a 1.1 block, absent (zero, has_field false)
+ * in a 1.0 one, and a region made for 1.0 gets the 1.0 part. */
+static void test_thermal_fields_of_version_1_1(void)
+{
+    assert(sizeof(launchcore_boot_info_t) == LAUNCHCORE_BOOT_INFO_SIZE_V1_1);
+    assert(LAUNCHCORE_BOOT_INFO_VERSION_MINOR == 1u);
+    launchcore_boot_info_t info;
+    launchcore_boot_info_init(&info);
+    assert(info.thermal_temp_dc == INT16_MIN && info.thermal_max_dc == INT16_MIN && info.thermal_flags == 0u);
+    info.thermal_temp_dc = 973;
+    info.thermal_max_dc = 1012;
+    info.thermal_step = 2u;
+    info.thermal_steps = 5u;
+    info.thermal_flags = 0x13u;
+    _Alignas(8) uint8_t block[LAUNCHCORE_BOOT_INFO_REGION_SIZE];
+    launchcore_boot_info_t out;
+    assert(launchcore_boot_info_write(block, sizeof(block), &info));
+    assert(launchcore_boot_info_parse(block, sizeof(block), &out) == LAUNCHCORE_BOOT_INFO_OK);
+    assert(out.size == LAUNCHCORE_BOOT_INFO_SIZE_V1_1 && out.version_minor == 1u);
+    assert(launchcore_boot_info_has_field(&out, LAUNCHCORE_BOOT_INFO_SIZE_V1_1));
+    assert(out.thermal_temp_dc == 973 && out.thermal_max_dc == 1012 && out.thermal_step == 2u &&
+        out.thermal_steps == 5u && out.thermal_flags == 0x13u);
+
+    /* A 96-byte region: the 1.0 part, readable, thermal fields absent. */
+    memset(block, 0xEE, sizeof(block));
+    assert(launchcore_boot_info_write(block, LAUNCHCORE_BOOT_INFO_SIZE_V1_0, &info));
+    assert(block[LAUNCHCORE_BOOT_INFO_SIZE_V1_0] == 0xEEu); /* nothing past the region */
+    assert(launchcore_boot_info_parse(block, sizeof(block), &out) == LAUNCHCORE_BOOT_INFO_OK);
+    assert(out.size == LAUNCHCORE_BOOT_INFO_SIZE_V1_0 && out.version_minor == 0u);
+    assert(!launchcore_boot_info_has_field(&out, LAUNCHCORE_BOOT_INFO_SIZE_V1_1));
+    assert(out.thermal_temp_dc == 0 && out.thermal_steps == 0u && out.thermal_flags == 0u);
+}
+
 static void test_newer_minor_version_with_larger_size_is_accepted(void)
 {
-    /* A 1.1 writer appended 16 bytes of fields this reader does not know. */
+    /* A 1.2 writer appended 16 bytes of fields this reader does not know. */
     launchcore_boot_info_t info;
     launchcore_boot_info_init(&info);
     info.booted_slot = LAUNCHCORE_SLOT_B;
@@ -192,14 +227,14 @@ static void test_newer_minor_version_with_larger_size_is_accepted(void)
     memset(block, 0, sizeof(block));
     memcpy(block, &info, sizeof(info));
     const uint16_t size = (uint16_t)(sizeof(info) + 16u);
-    block[offsetof(launchcore_boot_info_t, version_minor)] = 1u;
+    block[offsetof(launchcore_boot_info_t, version_minor)] = 2u;
     memcpy(block + offsetof(launchcore_boot_info_t, size), &size, sizeof(size));
     for (size_t i = sizeof(info); i < size; ++i) block[i] = (uint8_t)(0xC0u + i);
     reseal(block, size);
 
     launchcore_boot_info_t out;
     assert(launchcore_boot_info_parse(block, sizeof(block), &out) == LAUNCHCORE_BOOT_INFO_OK);
-    assert(out.version_minor == 1u);
+    assert(out.version_minor == 2u);
     assert(out.size == size);
     assert(out.booted_slot == LAUNCHCORE_SLOT_B);
     assert(out.board_tag == H7_BOOT_BOARD_TAG);
@@ -238,6 +273,7 @@ int main(void)
     test_confirmed_boot_without_external_ram();
     test_corruption_is_rejected();
     test_newer_minor_version_with_larger_size_is_accepted();
+    test_thermal_fields_of_version_1_1();
     test_board_data_limits();
     return 0;
 }

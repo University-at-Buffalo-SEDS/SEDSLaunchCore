@@ -138,6 +138,7 @@ set(LAUNCHCORE_CORE_SOURCES
   bootloader/src/signing_policy.c
   ${_launchcore_sha256_source}
   bootloader/src/storage.c
+  bootloader/src/thermal.c
 )
 
 # launchcore_core: the no-sign build of the core, used by the application
@@ -595,9 +596,27 @@ if(BUILD_TESTING)
   # Writer and reader compiled into the test, with the board hook enabled.
   add_executable(test_boot_info tests/unit/test_boot_info.c
     bootloader/src/boot_info.c update_lib/src/boot_info_read.c)
-  target_compile_definitions(test_boot_info PRIVATE LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK=1)
+  target_compile_definitions(test_boot_info PRIVATE LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK=1
+    LAUNCHCORE_BOOT_INFO_THERMAL_FIELDS=1)
   target_link_libraries(test_boot_info PRIVATE launchcore_update_lib)
   add_test(NAME boot_info COMMAND test_boot_info)
+  # A board without thermal fields and a 96-byte reservation: the 1.0 block.
+  add_executable(test_boot_info_v1_0 tests/unit/test_boot_info_v1_0.c
+    bootloader/src/boot_info.c update_lib/src/boot_info_read.c)
+  target_compile_definitions(test_boot_info_v1_0 PRIVATE LAUNCHCORE_BOOT_INFO_REGION_SIZE=96u)
+  target_link_libraries(test_boot_info_v1_0 PRIVATE launchcore_update_lib)
+  add_test(NAME boot_info_v1_0 COMMAND test_boot_info_v1_0)
+
+  add_executable(test_thermal tests/unit/test_thermal.c
+    bootloader/src/thermal.c bootloader/src/thermal_boot.c bootloader/drivers/stm32h7/stm32h7_thermal.c)
+  target_include_directories(test_thermal PRIVATE bootloader/include)
+  target_compile_definitions(test_thermal PRIVATE LAUNCHCORE_THERMAL=1 LAUNCHCORE_THERMAL_POWER_DOWN=1)
+  add_test(NAME thermal COMMAND test_thermal)
+  add_executable(test_thermal_no_power_down tests/unit/test_thermal.c
+    bootloader/src/thermal.c bootloader/src/thermal_boot.c bootloader/drivers/stm32h7/stm32h7_thermal.c)
+  target_include_directories(test_thermal_no_power_down PRIVATE bootloader/include)
+  target_compile_definitions(test_thermal_no_power_down PRIVATE LAUNCHCORE_THERMAL=1 LAUNCHCORE_THERMAL_POWER_DOWN=0)
+  add_test(NAME thermal_no_power_down COMMAND test_thermal_no_power_down)
   # Optional XIP flash writer (not part of launchcore_update_lib: boards list
   # it explicitly). The test includes the source with fake device hooks.
   add_executable(test_xip_flash_writer tests/unit/test_xip_flash_writer.c)
@@ -640,8 +659,8 @@ if(BUILD_TESTING)
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
       test_ed25519 test_ed25519_compact test_signing test_signing_compact test_signing_nosign test_provision_nosign test_provision_signing
-      test_lcrp_external_flash
-      test_boot_info test_xip_flash_writer test_fast_flash test_persist_strict_repair test_persist_flash_word
+      test_lcrp_external_flash test_thermal test_thermal_no_power_down
+      test_boot_info test_boot_info_v1_0 test_xip_flash_writer test_fast_flash test_persist_strict_repair test_persist_flash_word
       test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed
       test_crc32_stm32_ahb1 test_crc32_stm32_h7 test_signing_hwcrc test_recovery_lcrp_hwcrc)
   foreach(_launchcore_test IN LISTS _launchcore_assertion_tests)
