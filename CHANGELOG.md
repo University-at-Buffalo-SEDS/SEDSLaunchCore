@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.5.0
 
 - Thermal: no pauses while the recovery link is busy. LCRP calls the new
   `launchcore_thermal_boot_link_active()` for every byte it receives and after
