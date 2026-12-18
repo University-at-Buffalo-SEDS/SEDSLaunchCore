@@ -44,6 +44,26 @@ a board overrides `LAUNCHCORE_THERMAL_HOT_DC`, `_LIMIT_DC`, `_COOL_DC`,
    stm32h7_external_basic template also calls it from `platform_feed_watchdog()`,
    which the storage drivers call through long erase and write work and the
    recovery loop calls while it waits.
+   - **Recovery link:** LCRP calls `launchcore_thermal_boot_link_active()` for
+     every byte it receives and after every response it sends. For
+     `LAUNCHCORE_THERMAL_LINK_HOLD_MS` (2 s) after that, the poll does not
+     pause, so a polled UART without a FIFO loses no bytes of the host's next
+     frame.
+     - Once a whole frame has arrived, LCRP calls
+       `launchcore_thermal_boot_link_quiet()`. Pauses then run again while the
+       command is handled (for example through a long erase), because the host
+       is only waiting.
+     - Readings, clock steps and the critical power-down go on throughout. The
+       held-off work is not paid back with a long pause afterwards.
+     - Still exposed: a frame that starts after more than 2 s of silence. With
+       `tools/launchcore_recover.py --wait-for-bootloader <s>` the tool repeats
+       INFO until the bootloader answers, so the session starts fine. Use it
+       when the board is hot. Without it, the first request goes out once and
+       may be cut by a pause. A later command sent after a long gap may need a
+       retry.
+     - A board that cannot change its clock (the G4) does not slow down between
+       frames of a busy session. Pauses still run while commands are handled,
+       and the critical power-down still acts.
 4. At the critical temperature: slowest clock, then, where power-down is
    allowed, `platform_thermal_power_down()`. Nothing is deferred and nothing
    waits for the chip to cool: an install cut off this way is resumed after the
@@ -102,8 +122,9 @@ replace any) from `bootloader/drivers/stm32h7/stm32h7_thermal.c`:
 - **Pauses:** WFI with interrupts masked; SysTick, which the bootloader does not
   use otherwise, wakes the CPU every millisecond without running a handler.
   Interrupts stay masked for a pause (at most `LAUNCHCORE_THERMAL_PAUSE_MAX_MS`,
-  200 ms), so an interrupt-driven recovery transport may need a retry while the
-  chip is that hot. The template's millisecond clock adds the time slept, since
+  200 ms). LCRP traffic holds pauses off (see above). Another recovery
+  transport that does not call `launchcore_thermal_boot_link_active()` may need
+  a retry while the chip is that hot. The template's millisecond clock adds the time slept, since
   the DWT cycle counter stops in WFI.
 - **Power down:** `RTC->BKP30R = 0x54484F54` ("THOT";
   `LAUNCHCORE_STM32H7_THERMAL_BKP` picks another register), IWDG1 started or

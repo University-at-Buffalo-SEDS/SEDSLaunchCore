@@ -32,6 +32,21 @@ static unsigned int feeds, flushes, resets;
 static uint32_t reset_at, last_write_at;
 static bool feed_ticks; /* each watchdog feed advances the clock 1 ms */
 
+#if LAUNCHCORE_THERMAL
+/* Built a second time with LAUNCHCORE_THERMAL=1: the order of link calls. */
+static char link_log[2048];
+static size_t link_log_len;
+static void link_log_put(char c)
+{
+    if (link_log_len + 1u < sizeof(link_log)) link_log[link_log_len++] = c;
+}
+void launchcore_thermal_boot_link_active(void) { link_log_put('A'); }
+void launchcore_thermal_boot_link_quiet(void) { link_log_put('Q'); }
+#define LINK_LOG(c) link_log_put(c)
+#else
+#define LINK_LOG(c) ((void)0)
+#endif
+
 static bool fake_read_byte(uint8_t *byte, uint32_t timeout_ms)
 {
     assert(timeout_ms <= LAUNCHCORE_LCRP_POLL_MS);
@@ -51,6 +66,7 @@ static bool fake_read_byte(uint8_t *byte, uint32_t timeout_ms)
 static void fake_write(const uint8_t *data, size_t len)
 {
     assert(tx_len + len <= TX_CAP);
+    LINK_LOG('W');
     memcpy(&tx[tx_len], data, len);
     tx_len += len;
     last_write_at = clock_ms;
@@ -61,9 +77,11 @@ static uint32_t fake_now(void)
     return clock_ms;
 }
 
-static void fake_flush(void) { ++flushes; }
+
+static void fake_flush(void) { ++flushes; LINK_LOG('L'); }
 static void fake_feed(void)
 {
+    LINK_LOG('F');
     ++feeds;
     if (feed_ticks) ++clock_ms;
 }
@@ -529,6 +547,26 @@ static void test_full_install_via_recovery_run(void)
     assert(memcmp(stored, image, size) == 0);
 }
 
+#if LAUNCHCORE_THERMAL
+/* Every received byte holds pauses off before the watchdog feed (which runs
+ * the thermal poll); the hold ends while the frame is handled and starts
+ * again after the response, before the next feed. */
+static void test_thermal_link_hold(void)
+{
+    launchcore_lcrp_t lcrp;
+    launchcore_lcrp_init(&lcrp, &port);
+    reset_port();
+    link_log_len = 0u;
+    send(LAUNCHCORE_LCRP_OP_INFO, 0u, NULL, 0u);
+    assert(launchcore_lcrp_poll(&lcrp, 1000u) == LAUNCHCORE_LCRP_HANDLED);
+    (void)take_response();
+    link_log[link_log_len] = '\0';
+    size_t i = 0u;
+    for (unsigned b = 0u; b < 16u; ++b, i += 2u) assert(link_log[i] == 'A' && link_log[i + 1u] == 'F');
+    assert(strcmp(&link_log[i], "QWLAF") == 0);
+}
+#endif
+
 static void test_reset_delay(void)
 {
     launchcore_lcrp_t lcrp;
@@ -557,6 +595,9 @@ int main(int argc, char **argv)
     test_slot_base_mismatch();
     test_full_install_via_recovery_run();
     test_reset_delay();
+#if LAUNCHCORE_THERMAL
+    test_thermal_link_hold();
+#endif
     puts("recovery_lcrp: ok");
     return 0;
 }

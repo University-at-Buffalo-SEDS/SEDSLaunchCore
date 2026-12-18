@@ -8,6 +8,7 @@
 #include "launchcore/provision.h"
 #include "launchcore/signing.h"
 #include "launchcore/storage.h"
+#include "launchcore/thermal.h"
 #include <string.h>
 
 #if LAUNCHCORE_LCRP_WRITE_ALIGN == 0u
@@ -51,6 +52,9 @@ static bool read_byte_until(const launchcore_lcrp_t *lcrp, uint8_t *byte, bool u
             if (left < wait) wait = left;
         }
         bool received = port->read_byte(byte, wait);
+#if LAUNCHCORE_THERMAL
+        if (received) launchcore_thermal_boot_link_active(); /* no thermal pauses mid-frame */
+#endif
         feed(lcrp);
         if (received) return true;
         if (use_deadline && time_reached(port->now_ms(), deadline)) return false;
@@ -154,6 +158,9 @@ static void send_response(const launchcore_lcrp_t *lcrp, uint8_t opcode, launchc
         launchcore_slot_size(LAUNCHCORE_SLOT_A), extra->data, extra->len);
     lcrp->port->write(frame, len);
     if (lcrp->port->flush != NULL) lcrp->port->flush();
+#if LAUNCHCORE_THERMAL
+    launchcore_thermal_boot_link_active(); /* the host's next frame comes now */
+#endif
     feed(lcrp);
 }
 
@@ -408,6 +415,9 @@ launchcore_lcrp_result_t launchcore_lcrp_poll(launchcore_lcrp_t *lcrp, uint32_t 
     bool reset;
     lcrp_extra_t extra;
     memset(&extra, 0, sizeof(extra));
+#if LAUNCHCORE_THERMAL
+    launchcore_thermal_boot_link_quiet(); /* the host waits: pauses are harmless */
+#endif
     launchcore_recovery_status_t status = handle_frame(lcrp, &frame, &reset, &extra);
     send_response(lcrp, frame.opcode, status, &extra);
     return reset ? LAUNCHCORE_LCRP_RESET_PENDING : LAUNCHCORE_LCRP_HANDLED;

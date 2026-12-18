@@ -75,6 +75,12 @@
 #define LAUNCHCORE_THERMAL_STEPS (LAUNCHCORE_THERMAL_CLOCK_STEPS + LAUNCHCORE_THERMAL_PAUSE_STEPS)
 /* Longest single pause, so a slow caller never sleeps for long at once. */
 #define LAUNCHCORE_THERMAL_PAUSE_MAX_MS 200u
+/* No pauses this long after the last byte on the recovery link
+ * (launchcore_thermal_boot_link_active()): a pause would drop bytes on a
+ * polled UART. */
+#ifndef LAUNCHCORE_THERMAL_LINK_HOLD_MS
+#define LAUNCHCORE_THERMAL_LINK_HOLD_MS 2000u
+#endif
 
 /* ---- governor */
 
@@ -157,6 +163,16 @@ void launchcore_thermal_boot_start(void);
  * and power-down where allowed.
  * Does nothing before launchcore_thermal_boot_start() and when re-entered. */
 void launchcore_thermal_boot_poll(void);
+/* The recovery transport (LCRP) calls this for every byte it receives and
+ * after every response it sends. For LAUNCHCORE_THERMAL_LINK_HOLD_MS after it,
+ * launchcore_thermal_boot_poll() does not pause, so a polled UART without a
+ * FIFO loses no bytes. Readings, clock steps and the critical power-down go on
+ * as usual. The work done meanwhile is not paid back with a long pause
+ * afterwards. */
+void launchcore_thermal_boot_link_active(void);
+/* A whole frame has arrived and the host now waits for the answer: pauses may
+ * run again (e.g. through a long erase) until the next link_active. */
+void launchcore_thermal_boot_link_quiet(void);
 /* Before the jump: full speed again (the application runs its own clock
  * setup and governor), and the status for boot-info. */
 void launchcore_thermal_boot_finish(void);

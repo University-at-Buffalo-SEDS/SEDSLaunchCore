@@ -12,6 +12,8 @@ static bool s_after_shutdown;
 static uint8_t s_clock_step;
 static uint32_t s_last_read_ms;
 static uint32_t s_work_from_ms; /* start of the work since the last pause */
+static bool s_link_seen;
+static uint32_t s_link_ms;     /* last byte on the recovery link */
 
 /* Weak default: power down whenever critical. A flight computer overrides it
  * and says no while its application's in-flight marker is set. */
@@ -72,6 +74,7 @@ void launchcore_thermal_boot_start(void)
     launchcore_thermal_init(&s_gov, 0u);
     s_clock_step = 0u;
     s_slowed = false;
+    s_link_seen = false;
     s_running = true;
     s_busy = true;
     const uint32_t now = platform_thermal_millis();
@@ -89,7 +92,8 @@ void launchcore_thermal_boot_poll(void)
     /* Pause steps: sleep q quarters of the time, i.e. q/(4-q) of the work done
      * since the last pause, however rarely this is called. */
     const uint32_t q = launchcore_thermal_pause_quarters(s_gov.step, LAUNCHCORE_THERMAL_CLOCK_STEPS);
-    if (q == 0u) {
+    const bool link = s_link_seen && now - s_link_ms < LAUNCHCORE_THERMAL_LINK_HOLD_MS;
+    if (q == 0u || link) {
         s_work_from_ms = now;
     } else {
         const uint32_t worked = now - s_work_from_ms;
@@ -101,6 +105,17 @@ void launchcore_thermal_boot_poll(void)
         }
     }
     s_busy = false;
+}
+
+void launchcore_thermal_boot_link_active(void)
+{
+    s_link_ms = platform_thermal_millis();
+    s_link_seen = true;
+}
+
+void launchcore_thermal_boot_link_quiet(void)
+{
+    s_link_seen = false;
 }
 
 void launchcore_thermal_boot_finish(void)

@@ -321,6 +321,68 @@ static void test_unreadable_sensor_is_reported(void)
     assert(st.temp_dc == U && st.max_dc == U);
 }
 
+/* Recovery link traffic: no pauses while bytes arrive and for
+ * LAUNCHCORE_THERMAL_LINK_HOLD_MS after the last one; readings, clock steps and
+ * the critical power-down go on. No catch-up pause afterwards. */
+static void test_recovery_link_holds_pauses(void)
+{
+    reset_fake(1000); /* at the limit: one step slower at every reading */
+    launchcore_thermal_boot_start();
+    for (int i = 0; i < 300; ++i) { /* readings every 250 ms: 3 s */
+        fake.now += 10u;
+        launchcore_thermal_boot_poll();
+    }
+    launchcore_thermal_boot_status_t st;
+    launchcore_thermal_boot_status(&st);
+    assert(st.step == LAUNCHCORE_THERMAL_STEPS - 1u && fake.pauses > 0u);
+    /* A recovery session: a byte every millisecond for 3 s. */
+    const unsigned pauses = fake.pauses;
+    for (int i = 0; i < 3000; ++i) {
+        fake.now += 1u;
+        launchcore_thermal_boot_link_active();
+        launchcore_thermal_boot_poll();
+    }
+    assert(fake.pauses == pauses);
+    launchcore_thermal_boot_status(&st);
+    assert(st.step == LAUNCHCORE_THERMAL_STEPS - 1u && fake.clock_step == 1u);
+    /* The link goes quiet: still no pause until the hold has passed. */
+    const uint32_t quiet_from = fake.now;
+    while (fake.now - quiet_from < LAUNCHCORE_THERMAL_LINK_HOLD_MS - 1u) {
+        fake.now += 1u;
+        launchcore_thermal_boot_poll();
+    }
+    assert(fake.pauses == pauses);
+    /* Then pauses come back, short ones: the link time is not paid back. */
+    const uint32_t before = fake.paused_ms;
+    for (int i = 0; i < 20; ++i) {
+        fake.now += 1u;
+        launchcore_thermal_boot_poll();
+    }
+    assert(fake.pauses > pauses && fake.paused_ms - before < 100u);
+    /* A frame has arrived and is being handled: pauses come back at once. */
+    for (int i = 0; i < 100; ++i) {
+        fake.now += 1u;
+        launchcore_thermal_boot_link_active();
+        launchcore_thermal_boot_poll();
+    }
+    const unsigned held = fake.pauses;
+    launchcore_thermal_boot_link_quiet();
+    for (int i = 0; i < 20; ++i) {
+        fake.now += 1u;
+        launchcore_thermal_boot_poll();
+    }
+    assert(fake.pauses > held);
+    /* Critical during a session still powers down (where allowed). */
+    fake.temp = 1160;
+    for (int i = 0; i < 300; ++i) {
+        fake.now += 1u;
+        launchcore_thermal_boot_link_active();
+        launchcore_thermal_boot_poll();
+    }
+    assert(fake.power_downs >= PD && (PD || fake.power_downs == 0u));
+    launchcore_thermal_boot_finish();
+}
+
 int main(void)
 {
     test_defaults_are_the_h7_limits();
@@ -339,6 +401,7 @@ int main(void)
     test_finish_goes_back_to_full_speed_and_stops_polling();
     test_unreadable_sensor_is_reported();
     test_declined_power_down_keeps_running_slowest();
+    test_recovery_link_holds_pauses();
     puts("thermal: ok");
     return 0;
 }

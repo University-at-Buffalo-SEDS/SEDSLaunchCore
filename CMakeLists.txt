@@ -421,6 +421,13 @@ if(BUILD_TESTING)
   target_compile_definitions(test_recovery_lcrp PRIVATE LAUNCHCORE_RECOVERY_LCRP=1)
   add_test(NAME recovery_lcrp
     COMMAND test_recovery_lcrp "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/lcrp_golden.txt")
+  # The same with thermal protection: LCRP holds the governor's pauses off.
+  add_executable(test_recovery_lcrp_thermal tests/unit/test_recovery_lcrp.c
+    bootloader/src/recovery_lcrp.c bootloader/src/recovery.c)
+  target_link_libraries(test_recovery_lcrp_thermal PRIVATE launchcore_core)
+  target_compile_definitions(test_recovery_lcrp_thermal PRIVATE LAUNCHCORE_RECOVERY_LCRP=1 LAUNCHCORE_THERMAL=1)
+  add_test(NAME recovery_lcrp_thermal
+    COMMAND test_recovery_lcrp_thermal "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/lcrp_golden.txt")
 
   # A board with its own launchcore_recovery_run/handle_command still links
   # when it also compiles recovery.c.
@@ -663,7 +670,7 @@ if(BUILD_TESTING)
       test_storage_dispatch test_legacy_storage_dispatch test_streamed_bootloader_update
       test_persist test_persist_strict test_persist_strict_write test_recovery
       test_single_slot_install test_bundle_split test_delta_update test_storage_route test_storage_lazy_erase
-      test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
+      test_storage_route_h7 test_recovery_lcrp test_recovery_lcrp_thermal test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
       test_ed25519 test_ed25519_compact test_signing test_signing_compact test_signing_nosign test_provision_nosign test_provision_signing
       test_lcrp_external_flash test_thermal test_thermal_no_power_down test_stm32g4_thermal

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- Thermal: no pauses while the recovery link is busy. LCRP calls the new
+  `launchcore_thermal_boot_link_active()` for every byte it receives and after
+  every response, and `launchcore_thermal_boot_poll()` does not pause for
+  `LAUNCHCORE_THERMAL_LINK_HOLD_MS` (2 s) after that.
+  - `launchcore_thermal_boot_link_quiet()` ends the hold once a whole frame has
+    arrived, so pauses still run while a command is handled.
+  - A request after more than 2 s of silence can still be cut by a pause. On a
+    hot board, start recovery with `launchcore_recover.py
+    --wait-for-bootloader`, which repeats INFO until the bootloader answers.
+  - Before, a pause (interrupts masked, up to 200 ms) dropped bytes on a polled
+    UART without a FIFO, so LCRP recovery kept failing at 90 C and above.
+  - Readings, clock steps and the critical power-down are unchanged, and the
+    held-off work is not paid back afterwards.
+  - Boards without LAUNCHCORE_THERMAL build the same bootloader.
+  - Host tests in `test_thermal` and `test_recovery_lcrp_thermal` (the order
+    of the link calls around the watchdog feed).
+
 ## 3.4.0
 
 Additive: boards that do not compile the new driver build the same bootloader
