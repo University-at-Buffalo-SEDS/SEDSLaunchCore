@@ -113,6 +113,61 @@ replace any) from `bootloader/drivers/stm32h7/stm32h7_thermal.c`:
   while it is still hot. An application that powers down for heat should set
   the same marker.
 
+## STM32G4 (`launchcore/drivers/stm32g4_thermal.h`)
+
+No template wiring: a G4 board calls the driver from its own `platform.c`
+(`bootloader/drivers/stm32g4/stm32g4_thermal.c`, register code under
+`LAUNCHCORE_STM32G4_HW=1`, CMSIS device header `stm32g4xx.h`):
+
+- **Sensor:** ADC1 with the internal temperature sensor (channel 16) and
+  VREFINT (channel 18), 12 bits, 640.5-cycle sampling (160 us at the 16 MHz
+  reset clock; the datasheet asks for at least 5 us), synchronous clock HCLK/4
+  (no ADC12SEL kernel clock needed, at most 42.5 MHz at 170 MHz). Factory
+  calibration TS_CAL1 at 30 C (0x1FFF75A8), TS_CAL2 at 130 C (0x1FFF75CA) and
+  VREFINT_CAL (0x1FFF75AA), all taken at VDDA = 3.0 V; the VREFINT reading
+  scales the sensor reading to the real VDDA, so the board's supply does not
+  matter. VREFBUF is never used or enabled. Start-up as RM0440 asks: deep
+  power-down off, regulator then 20 us, single-ended calibration, 4 ADC cycles,
+  ADEN and ADRDY, 120 us for the sensor; every wait is bounded and a sensor that
+  does not answer reads as unreadable (the governor counts 4 in a row as hot).
+  `launchcore_stm32g4_adc_stop()`, from `platform_deinit_before_jump()`, resets
+  ADC1/ADC2 and their common registers (CCR VSENSESEL, VREFEN, CKMODE) through
+  RCC and turns the ADC12 clock off again, so the application's own ADC setup
+  starts from reset state.
+- **Clock steps:** none, `LAUNCHCORE_THERMAL_CLOCK_STEPS=1`: on the G4 a lower
+  HCLK also moves the UART and FDCAN kernel clocks a recovery transport may use,
+  so the G4 slows down with the three pause steps only (steps 0 to 3).
+- **Pauses:** as on the H7: WFI with interrupts masked, SysTick waking the CPU
+  every millisecond, the watchdog fed each time. The DWT cycle counter stops in
+  WFI, so a board's millisecond hook adds the time slept.
+- **Power down:** `TAMP->BKP23R = 0x54484F54` ("THOT";
+  `LAUNCHCORE_STM32G4_THERMAL_BKP` picks another; the SEDS G4 applications own
+  BKP24R to BKP31R), written with the PWR and RTC APB clocks on and DBP set and
+  seen set; IWDG started or re-armed at about 4 s (LSI / 64, 2000 counts); wake-up
+  flags cleared; Standby (`PWR_CR1.LPMS = 011`). The IWDG keeps counting in
+  Standby unless the IWDG_STDBY option bit is cleared (never changed here) and
+  its reset ends Standby, so the chip starts again about every 4 s and checks
+  the temperature. Shutdown is not used: the LSI and with it the IWDG stop
+  there. Reading the marker leaves the PWR/RTC clocks and DBP as it found them.
+- **Wiring** (`platform.c`; see the SEDS valve board):
+
+  ```c
+  int16_t platform_thermal_read_dc(void) { return launchcore_stm32g4_adc_read_dc(); }
+  void platform_thermal_set_clock_step(uint8_t s) { (void)s; }
+  static uint32_t s_slept_ms;
+  void platform_thermal_pause_ms(uint32_t ms) { launchcore_stm32g4_pause_ms(ms, feed_iwdg); s_slept_ms += ms; }
+  uint32_t platform_thermal_millis(void) { return launchcore_dwt_millis(SystemCoreClock) + s_slept_ms; }
+  void platform_thermal_power_down(void) { launchcore_stm32g4_thermal_power_down(); }
+  bool platform_thermal_take_shutdown_marker(void) { return launchcore_stm32g4_take_thermal_marker(); }
+  /* platform_feed_watchdog(): feed, then launchcore_thermal_boot_poll().
+   * platform_deinit_before_jump(): launchcore_stm32g4_adc_stop(). */
+  ```
+
+The default limits are the H735's (Tj max 125 C). A G4 with temperature range
+suffix 6 has a maximum junction temperature of 105 C (suffix 3: 130 C), below
+the 115 C critical default: such a board should decide its own
+`LAUNCHCORE_THERMAL_*_DC` values.
+
 Finer steps (PLL1 fractional steps with lower VOS levels, the buses slowing too
 with each board re-tuning its peripherals) can be added later as more clock
 steps; the governor and boot-info do not change.

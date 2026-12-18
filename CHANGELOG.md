@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Additive: boards that do not compile the new driver build the same bootloader
+as with 3.3.0.
+
+- STM32G4 thermal driver (`launchcore/drivers/stm32g4_thermal.h`,
+  `bootloader/drivers/stm32g4/stm32g4_thermal.c`, `docs/thermal.md`): ADC1
+  temperature sensor with the factory TS_CAL1/TS_CAL2 calibration and VREFINT
+  for the real VDDA (never VREFBUF), pause steps only (no clock step), Standby
+  with an IWDG wake-up and a `TAMP->BKP23R` marker, and a stop function that
+  returns the ADC to reset state before the jump. Host test
+  `test_stm32g4_thermal`.
+
 ## 3.3.0
 
 Additive and off by default: a board that does not set the new option builds

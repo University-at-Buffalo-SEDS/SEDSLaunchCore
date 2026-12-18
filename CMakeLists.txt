@@ -617,6 +617,13 @@ if(BUILD_TESTING)
   target_include_directories(test_thermal_no_power_down PRIVATE bootloader/include)
   target_compile_definitions(test_thermal_no_power_down PRIVATE LAUNCHCORE_THERMAL=1 LAUNCHCORE_THERMAL_POWER_DOWN=0)
   add_test(NAME thermal_no_power_down COMMAND test_thermal_no_power_down)
+  # The STM32G4 driver's pure part, and the hook as the G4 boards set it up.
+  add_executable(test_stm32g4_thermal tests/unit/test_stm32g4_thermal.c
+    bootloader/src/thermal.c bootloader/src/thermal_boot.c bootloader/drivers/stm32g4/stm32g4_thermal.c)
+  target_include_directories(test_stm32g4_thermal PRIVATE bootloader/include)
+  target_compile_definitions(test_stm32g4_thermal PRIVATE LAUNCHCORE_THERMAL=1
+    LAUNCHCORE_THERMAL_POWER_DOWN=1 LAUNCHCORE_THERMAL_CLOCK_STEPS=1u)
+  add_test(NAME stm32g4_thermal COMMAND test_stm32g4_thermal)
   # Optional XIP flash writer (not part of launchcore_update_lib: boards list
   # it explicitly). The test includes the source with fake device hooks.
   add_executable(test_xip_flash_writer tests/unit/test_xip_flash_writer.c)
@@ -659,7 +666,7 @@ if(BUILD_TESTING)
       test_storage_route_h7 test_recovery_lcrp test_recovery_override test_sha256_stm32_hal_legacy
       test_sha256_stm32_hal_current test_sha256_stm32_hal_board_lock test_sha256_context_release
       test_ed25519 test_ed25519_compact test_signing test_signing_compact test_signing_nosign test_provision_nosign test_provision_signing
-      test_lcrp_external_flash test_thermal test_thermal_no_power_down
+      test_lcrp_external_flash test_thermal test_thermal_no_power_down test_stm32g4_thermal
       test_boot_info test_boot_info_v1_0 test_xip_flash_writer test_fast_flash test_persist_strict_repair test_persist_flash_word
       test_hyperbus test_stm32h7_flash test_selfupdate test_cortex_m_helpers test_sha256_fail_closed
       test_crc32_stm32_ahb1 test_crc32_stm32_h7 test_signing_hwcrc test_recovery_lcrp_hwcrc)
