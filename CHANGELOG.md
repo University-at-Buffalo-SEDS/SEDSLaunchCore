@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.4.0
 
 Additive: boards that do not compile the new driver build the same bootloader
 as with 3.3.0.
