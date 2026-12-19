@@ -20,7 +20,7 @@ OBJDUMP = shutil.which("arm-none-eabi-objdump")
 pytestmark = pytest.mark.skipif(GCC is None or OBJDUMP is None,
                                 reason="needs arm-none-eabi-gcc and arm-none-eabi-objdump")
 
-CFLAGS = ["-mcpu=cortex-m7", "-mthumb", "-mfpu=fpv5-d16", "-mfloat-abi=hard", "-std=c11",
+CFLAGS = ["-mcpu=cortex-m7", "-mthumb", "-DLAUNCHCORE_BOOTLOADER_COPIES=0", "-mfpu=fpv5-d16", "-mfloat-abi=hard", "-std=c11",
           "-Wall", "-Wextra", "-Werror", "-ffunction-sections", "-fdata-sections",
           "-fno-builtin", "-fno-tree-loop-distribute-patterns",
           f"-I{ROOT / 'update_lib/include'}", f"-I{ROOT / 'bootloader/include'}"]
@@ -255,6 +255,7 @@ foreach(name good bad)
   add_executable(${{name}}.elf main.c dev.c)
   launchcore_add_xip_flash_writer(${{name}}.elf CORTEXM)
   launchcore_add_system_xip(${{name}}.elf)
+  target_compile_definitions(${{name}}.elf PRIVATE LAUNCHCORE_BOOTLOADER_COPIES=0)
   target_compile_options(${{name}}.elf PRIVATE -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -O2)
   target_link_options(${{name}}.elf PRIVATE -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard
     -nostartfiles -T${{CMAKE_SOURCE_DIR}}/app.ld -Wl,--no-warn-rwx-segments)

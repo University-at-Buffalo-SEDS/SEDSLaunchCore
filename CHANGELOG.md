@@ -1,5 +1,48 @@
 # Changelog
 
+## 4.0.0 (unreleased)
+
+Breaking: two bootloader copies are the default on every chip.
+
+- `LAUNCHCORE_BOOTLOADER_COPIES` is 1 when the board sets
+  `LAUNCHCORE_FIRST_STAGE_HANDOFF` and `LAUNCHCORE_BOOTLOADER_RAM_BASE`. A
+  firmware build that sets neither and does not opt out with
+  `LAUNCHCORE_BOOTLOADER_COPIES 0` stops with an error, so no board changes how
+  it updates without saying so. Host builds (tests, simulators) default to 0.
+- Migration: every board adds `#define LAUNCHCORE_BOOTLOADER_COPIES 0` to the
+  LaunchCore configuration its bootloader and application include, or sets up
+  two copies (`docs/two_bootloader_copies.md`, "Moving a board to LaunchCore
+  4"). With two copies the board also says how a torn flash word reads:
+  `LAUNCHCORE_FLASH_TORN_BUS_FAULT 1` (STM32H7) or `LAUNCHCORE_FLASH_ECCR`.
+- `bootloader/first_stage/stm32h7_first_stage.c` is renamed `first_stage.c`;
+  boards that use `launchcore_add_first_stage()` change nothing.
+- First stage for every family: `bootloader/first_stage/first_stage.c` with the
+  chip values in `first_stage_chips.h` (STM32H7, G4, H5, U5, L5, from RM0468,
+  RM0440, RM0481, RM0456, RM0438 and AN2606). `launchcore_add_first_stage()` has
+  `CHIP` (default STM32H7) and `SYSTEM_LOADER`. The STM32H7 first stage is
+  byte-identical to 3.x.
+- STM32G4/H5/U5/L5: a flash word torn by a power loss is a double ECC error
+  that raises an NMI, and the read may give the stored data. The first stage
+  handles the NMI itself and does not use a copy or mark read while it
+  happened; it clears the ECC flags before reading, because a left-over
+  single-error flag hides a double error.
+- `launchcore/read_guard.h` on those chips: the board sets
+  `LAUNCHCORE_FLASH_ECCR` and `LAUNCHCORE_FLASH_ECC_FLAGS` (H5 also
+  `LAUNCHCORE_FLASH_ECCC_REG`/`_FLAG`, G4 `LAUNCHCORE_FLASH_ACR`), and its
+  `NMI_Handler` calls `launchcore_flash_ecc_nmi()` in bootloader and
+  application. The guard clears the flags before reading, flushes the G4 data
+  cache, and also checks ECCD itself.
+- G4 first stage: the flash data cache is off while it reads.
+- `launchcore_add_first_stage()` refuses a stack overlapping the bootloader's
+  RAM or the hand-off block.
+- `LAUNCHCORE_TARGET_CORTEX_M` replaces `__arm__` tests, so 32-bit ARM Linux
+  hosts build as hosts.
+- `test_bootloader_copies` runs once per family, with that family's watchdog,
+  flash word, torn-word behaviour, ECC flag state (a left-over ECCC hides a
+  double error) and the G4 data cache; a power loss tears any word of a write.
+- LaunchCore's own reference builds (BSP templates, examples) opt out
+  explicitly; their two-copy versions are still to come.
+
 ## 3.5.0
 
 - Thermal: no pauses while the recovery link is busy. LCRP calls the new

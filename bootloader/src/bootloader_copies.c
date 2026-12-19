@@ -103,7 +103,7 @@ bool launchcore_bootloader_copy_request_trial(uint32_t image_addr, uint32_t imag
     HANDOFF->copy_inverted = ~copy;
     HANDOFF->trial = 0u;
     HANDOFF->magic = LAUNCHCORE_FIRST_STAGE_REQUEST;
-#if defined(__arm__)
+#if LAUNCHCORE_TARGET_CORTEX_M
     __asm volatile("dsb 0xF" ::: "memory");
 #endif
     /* RAM with ECC keeps the last words in a write buffer, and a reset throws
@@ -111,7 +111,7 @@ bool launchcore_bootloader_copy_request_trial(uint32_t image_addr, uint32_t imag
      * STM32H735, a barrier does not help). */
     const bool stored = HANDOFF->copy == copy && HANDOFF->copy_inverted == ~copy && HANDOFF->trial == 0u &&
         HANDOFF->magic == LAUNCHCORE_FIRST_STAGE_REQUEST;
-#if defined(__arm__)
+#if LAUNCHCORE_TARGET_CORTEX_M
     __asm volatile("dsb 0xF" ::: "memory");
 #endif
     return stored;

@@ -1,7 +1,11 @@
 /*
  * Two bootloader copies: the real first stage, bundle update, staged-bundle
  * processing and boot confirmation on a simulated board, over resets, hangs and
- * power losses.
+ * power losses. Built once per chip family (FIRST_STAGE_CHIP_*): the watchdog
+ * addresses, the flash word size, and how a word torn by a power loss reads:
+ *  - STM32H7: a bus fault the first stage ignores; the read gives other data.
+ *  - ECC chips (G4, H5, U5, L5): an NMI, and the read gives the stored data,
+ *    which is the hard case: only the NMI tells.
  */
 #include "launchcore/boot_info.h"
 #include "launchcore/bootloader_copies.h"
@@ -12,6 +16,8 @@
 #include "launchcore/platform.h"
 #include "launchcore/update.h"
 #include "launchcore/update_status.h"
+#include "launchcore/read_guard.h"
+#include "first_stage_chips.h"
 #include <assert.h>
 #include <setjmp.h>
 #include <stddef.h>
@@ -27,8 +33,65 @@ _Alignas(8) uint8_t __launchcore_boot_info_start[LAUNCHCORE_BOOT_INFO_REGION_SIZ
 #define RAM 0x24000000u
 #define BOOT_SIZE 1010u /* not whole words */
 
+#if defined(FIRST_STAGE_CHIP_STM32G4) || defined(FIRST_STAGE_CHIP_STM32L5)
+#define WORD 8u /* flash programming unit */
+#elif defined(FIRST_STAGE_CHIP_STM32H7)
+#define WORD 32u
+#else
+#define WORD 16u
+#endif
+#define TORN_NOTE (FIRST_STAGE_STACK - 4u)
+
 static uint8_t flash[0x24000], ram[COPY_SIZE];
-static bool torn[sizeof(flash) / 32u]; /* flash words that fail their ECC */
+static bool torn[sizeof(flash) / WORD]; /* flash words that fail their ECC */
+static uint32_t torn_note, eccr_cleared;
+void first_stage_nmi(void);
+
+/* The flash ECC flags. A left-over ECCC (a corrected single error) stops the
+ * next double error from setting ECCD and raising the NMI until it is cleared
+ * (RM0456 7.3.2): the worst case is modelled. */
+static uint32_t eccr;
+static bool eccc_left;
+#ifdef FS_FLASH_ACR
+/* G4 FLASH_ACR, as after reset: data cache on. Worst case: with it on, a torn
+ * word answers from a line filled earlier, without an NMI. */
+static uint32_t acr = 0x00040601u;
+#endif
+#define ECCC_BIT 0x40000000u
+
+#if FS_TORN_NMI
+void test_flash_reg_write(uint32_t a, uint32_t v)
+{
+    if (a == FS_ECCR) {
+        assert(v == FS_ECC_FLAGS);
+        ++eccr_cleared;
+        eccr &= ~v;
+#ifndef FS_ECCC_AT
+        if ((v & ECCC_BIT) != 0u) eccc_left = false;
+#endif
+    }
+#ifdef FS_ECCC_AT
+    else if (a == FS_ECCC_AT) {
+        assert(v == FS_ECCC_FLAG);
+        eccc_left = false;
+    }
+#endif
+    else assert(0);
+}
+uint32_t test_flash_reg_read(uint32_t a)
+{
+    assert(a == FS_ECCR);
+    return eccr;
+}
+
+/* A read of a torn word: ECCD and the NMI, unless a left-over ECCC hides it. */
+static bool torn_read(void)
+{
+    if (eccc_left) return false;
+    eccr |= 0x80000000u;
+    return true;
+}
+#endif
 static bool watchdog;
 static uint32_t jumped;
 static jmp_buf reset_jump;
@@ -40,21 +103,55 @@ uint32_t first_stage_get(uint32_t a)
 {
     uint32_t v;
     assert(a % 4u == 0u);
-    if (a >= 0xF0000000u) return ((const uint32_t *)&test_handoff)[(a - 0xF0000000u) / 4u];
+    if (a == TORN_NOTE) return torn_note;
+#if FS_TORN_NMI
+    if (a == FS_ECCR) return eccr;
+#endif
+#ifdef FS_FLASH_ACR
+    if (a == FS_FLASH_ACR) return acr;
+#endif
+    if (a >= 0xF0000000u) {
+        assert(a - 0xF0000000u < sizeof(test_handoff));
+        return ((const uint32_t *)&test_handoff)[(a - 0xF0000000u) / 4u];
+    }
     if (a >= RAM) {
         assert(a - RAM <= sizeof(ram) - 4u);
         memcpy(&v, ram + (a - RAM), 4u);
         return v;
     }
     assert(a <= sizeof(flash) - 4u);
-    if (torn[a / 32u]) return 0xDEADDEADu; /* ignored bus fault */
     memcpy(&v, flash + a, 4u);
+#if FS_TORN_NMI
+#ifdef FS_FLASH_ACR
+    if (torn[a / WORD] && (acr & FS_FLASH_ACR_DCEN) == 0u && torn_read()) first_stage_nmi();
+#else
+    if (torn[a / WORD] && torn_read()) first_stage_nmi(); /* and the stored data */
+#endif
+#else
+    if (torn[a / WORD]) return 0xDEADDEADu; /* ignored bus fault */
+#endif
     return v;
 }
 void first_stage_put(uint32_t a, uint32_t v)
 {
-    if (a >= 0xF0000000u) ((uint32_t *)&test_handoff)[(a - 0xF0000000u) / 4u] = v;
-    else if (a == 0x58004800u || a == 0x58004804u) watchdog = true;
+    if (a == TORN_NOTE) torn_note = v;
+#ifdef FS_FLASH_ACR
+    else if (a == FS_FLASH_ACR) {
+        if ((v & FS_FLASH_ACR_DCRST) != 0u) assert((acr & FS_FLASH_ACR_DCEN) == 0u); /* only with DCEN off */
+        acr = v;
+    }
+#endif
+    else if (a >= 0xF0000000u) {
+        assert(a - 0xF0000000u < sizeof(test_handoff));
+        ((uint32_t *)&test_handoff)[(a - 0xF0000000u) / 4u] = v;
+    }
+    else if (a == FS_IWDG_KR || a == FS_IWDG_PR) watchdog = true;
+#if FS_TORN_NMI
+    else if (a == FS_ECCR) test_flash_reg_write(a, v);
+#ifdef FS_ECCC_AT
+    else if (a == FS_ECCC_AT) test_flash_reg_write(a, v);
+#endif
+#endif
     else {
         assert(a >= RAM && a - RAM <= sizeof(ram) - 4u); /* never flash */
         memcpy(ram + (a - RAM), &v, 4u);
@@ -78,7 +175,7 @@ static launchcore_storage_status_t erase(uint32_t a, uint32_t n)
 {
     assert(a + n <= sizeof(flash));
     memset(flash + a, 0xFF, n);
-    memset(torn + a / 32u, 0, n / 32u);
+    memset(torn + a / WORD, 0, n / WORD);
     power();
     return LAUNCHCORE_STORAGE_OK;
 }
@@ -88,8 +185,13 @@ static launchcore_storage_status_t write(uint32_t a, const void *d, uint32_t n)
     if (a >= COPY_A) {
         assert(a % 32u == 0u);
         for (uint32_t i = 0u; i < n; ++i)
-            if (flash[a + i] != 0xFFu) return LAUNCHCORE_STORAGE_ERR_WRITE;
-        if (power_after == 1) torn[a / 32u] = true; /* dies in the middle of this word */
+            if (flash[a + i] != 0xFFu || torn[(a + i) / WORD]) return LAUNCHCORE_STORAGE_ERR_WRITE;
+        /* Dies in the middle of this word: on the ECC chips the data is all
+         * there and only the ECC is torn. */
+        if (power_after == 1) { /* any word of the write, in turn */
+            static uint32_t turn;
+            torn[a / WORD + turn++ % (n / WORD)] = true;
+        }
     }
     memcpy(flash + a, d, n);
     power();
@@ -99,8 +201,15 @@ static launchcore_storage_status_t read(uint32_t a, void *d, uint32_t n)
 {
     if (a > sizeof(flash) || n > sizeof(flash) - a) return LAUNCHCORE_STORAGE_ERR_RANGE;
     memcpy(d, flash + a, n);
-    for (uint32_t i = 0u; i < n; ++i)
-        if (torn[(a + i) / 32u]) ((uint8_t *)d)[i] = 0xA5u;
+    for (uint32_t i = 0u; i < n; i += 1u) {
+        if (!torn[(a + i) / WORD]) continue;
+#if FS_TORN_NMI
+        if (torn_read()) launchcore_flash_ecc_nmi(); /* the board's NMI_Handler; the data reads as stored */
+        break;
+#else
+        ((uint8_t *)d)[i] = 0xA5u;
+#endif
+    }
     return LAUNCHCORE_STORAGE_OK;
 }
 static launchcore_storage_status_t mapped(void) { return LAUNCHCORE_STORAGE_OK; }
@@ -162,6 +271,8 @@ static void factory(uint32_t version)
 {
     memset(flash, 0xFF, sizeof(flash));
     memset(torn, 0, sizeof(torn));
+    eccr = 0u;
+    eccc_left = false;
     make_bundle(version);
     for (uint32_t base = COPY_A; base <= COPY_B; base += COPY_SIZE) {
         memcpy(flash + base, bundle, sizeof(bundle));
@@ -196,6 +307,9 @@ static uint32_t boot(uint32_t hangs)
     watchdog = false;
     jumped = 0u;
     first_stage();
+#ifdef FS_FLASH_ACR
+    assert((acr & FS_FLASH_ACR_DCEN) != 0u && (acr & FS_FLASH_ACR_DCRST) == 0u); /* as a reset leaves it */
+#endif
     if (jumped != RAM) return 0u;
     memcpy(&test_bootloader_version, ram + 8u, 4u);
     const launchcore_bootloader_copies_t now = launchcore_bootloader_copies_started();
@@ -331,15 +445,59 @@ static void test_damaged_copies(void)
     flash[COPY_B + 700u] ^= 1u; /* one bit of the newer one */
     assert(boot(0u) == 5u);
     flash[COPY_B + 700u] ^= 1u;
-    torn[(COPY_B + 700u) / 32u] = true;
+    torn[(COPY_B + 700u) / WORD] = true;
     assert(boot(0u) == 5u);
     flash[COPY_A + 700u] ^= 1u; /* nothing left: the chip's own loader */
-    assert(boot(0u) == 0u && jumped == 0x1FF00000u);
+    assert(boot(0u) == 0u && jumped == FS_SYSTEM_LOADER);
     factory(5u);
     fill_mark(COPY_A, LAUNCHCORE_COPY_CONFIRMED_AT(COPY_SIZE), 0u); /* unconfirmed is better than nothing */
     flash[COPY_B + 700u] ^= 1u;
     assert(boot(0u) == 5u);
 }
+
+/* Power lost while the application confirms: the CONFIRMED mark of the new
+ * copy is torn. On the ECC chips it even reads as set; it must not count. */
+static void test_torn_confirmation(void)
+{
+    factory(5u);
+    assert(boot(0u) == 5u);
+    assert(app_updates(6u) == LAUNCHCORE_OK);
+    assert(boot(0u) == 6u);
+    app_confirms();
+    torn[(COPY_B + LAUNCHCORE_COPY_CONFIRMED_AT(COPY_SIZE)) / WORD] = true;
+    eccr_cleared = 0u;
+    assert(boot(0u) == 5u && resets == 1u); /* back to the copy that is surely confirmed */
+#if FS_TORN_NMI
+    assert(eccr_cleared > 0u); /* the first stage ended the NMI */
+#endif
+    /* and the board still takes the next update */
+    app_confirms();
+    assert(app_updates(7u) == LAUNCHCORE_OK);
+    assert(boot(0u) == 7u);
+    app_confirms();
+    assert(boot(0u) == 7u && resets == 1u);
+}
+
+#if FS_TORN_NMI
+/* A corrected single error earlier left ECCC set: without clearing it first, a
+ * torn mark would read as set with no NMI at all. */
+static void test_left_over_single_error(void)
+{
+    factory(5u);
+    assert(boot(0u) == 5u);
+    assert(app_updates(6u) == LAUNCHCORE_OK);
+    assert(boot(0u) == 6u);
+    app_confirms();
+    torn[(COPY_B + LAUNCHCORE_COPY_CONFIRMED_AT(COPY_SIZE)) / WORD] = true;
+    /* the application (read guard): the running copy is not surely confirmed */
+    eccc_left = true;
+    app_start();
+    assert(!launchcore_bootloader_may_update());
+    /* the first stage */
+    eccc_left = true;
+    assert(boot(0u) == 5u && resets == 1u);
+}
+#endif
 
 static void test_refusals(void)
 {
@@ -382,6 +540,10 @@ int main(void)
     test_unconfirmed_bootloader_is_left();
     test_power_loss_anywhere();
     test_damaged_copies();
+    test_torn_confirmation();
+#if FS_TORN_NMI
+    test_left_over_single_error();
+#endif
     test_refusals();
     return 0;
 }

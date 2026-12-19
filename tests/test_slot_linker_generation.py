@@ -151,7 +151,7 @@ def configure(root: Path, board_config: str, call: str) -> subprocess.CompletedP
 def link(root: Path, script: Path, source: str, name: str, *defines: str) -> subprocess.CompletedProcess:
     (root / f"{name}.c").write_text(source)
     return subprocess.run(
-        [GCC, "-mcpu=cortex-m7", "-mthumb", "-Os", "-ffunction-sections", "-fdata-sections",
+        [GCC, "-mcpu=cortex-m7", "-mthumb", "-DLAUNCHCORE_BOOTLOADER_COPIES=0", "-Os", "-ffunction-sections", "-fdata-sections",
          "-nostdlib", "-nostartfiles", "-Wl,--gc-sections", "-Wl,--fatal-warnings",
          *[f"-D{d}" for d in defines], "-T", str(script),
          str(root / f"{name}.c"), "-o", str(root / f"{name}.elf")],
@@ -330,13 +330,13 @@ launchcore_generate_slot_linker_scripts(
                            "vendor": VENDOR_SOURCE}
                 for stem, text in sources.items():
                     (root / f"{stem}.c").write_text(text)
-                    subprocess.run([GCC, "-mcpu=cortex-m7", "-mthumb", "-Os", "-Wall", "-Wextra", "-Werror",
+                    subprocess.run([GCC, "-mcpu=cortex-m7", "-mthumb", "-DLAUNCHCORE_BOOTLOADER_COPIES=0", "-Os", "-Wall", "-Wextra", "-Werror",
                                     "-ffunction-sections", "-fdata-sections", "-funwind-tables", *include, "-c",
                                     str(root / f"{stem}.c"), "-o", str(root / f"{stem}.o")], check=True)
                 system = [str(ROOT / "update_lib/src/system_xip.c"), str(ROOT / "update_lib/src/fast_flash.c")]
                 elf = root / "fast.elf"
                 linked = subprocess.run(
-                    [GCC, "-mcpu=cortex-m7", "-mthumb", "-O3", "-Wall", "-Wextra", "-Werror", *include,
+                    [GCC, "-mcpu=cortex-m7", "-mthumb", "-DLAUNCHCORE_BOOTLOADER_COPIES=0", "-O3", "-Wall", "-Wextra", "-Werror", *include,
                      "-ffunction-sections", "-nostartfiles", "--specs=nosys.specs", "-Wl,--gc-sections",
                      "-T", str(root / "build/generated/launchcore_application_slotB.ld"),
                      *[str(root / f"{s}.o") for s in sources], *system, "-o", str(elf)],
@@ -467,7 +467,7 @@ void Reset_Handler(void)
 """)
             elf = root / "reader.elf"
             result = subprocess.run(
-                [GCC, "-mcpu=cortex-m7", "-mthumb", "-Os", "-std=c11", "-ffunction-sections",
+                [GCC, "-mcpu=cortex-m7", "-mthumb", "-DLAUNCHCORE_BOOTLOADER_COPIES=0", "-Os", "-std=c11", "-ffunction-sections",
                  "-fdata-sections", "-nostartfiles", "-Wl,--gc-sections", "--specs=nano.specs",
                  f"-I{ROOT / 'bootloader/include'}", "-T",
                  str(root / "build/generated/launchcore_application_slotB.ld"),

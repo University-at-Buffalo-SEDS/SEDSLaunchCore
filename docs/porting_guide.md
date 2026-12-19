@@ -360,6 +360,12 @@ path: it silently drops options added upstream.
 | `LAUNCHCORE_PROVISION_MAX_SIZE` | `1024u` | Largest provisioning blob ([provisioning.md](provisioning.md)). |
 | `LAUNCHCORE_BOOT_INFO_ENABLE` | `0` | Write the boot-info block before the jump (`docs/boot_info.md`); needs `bootloader/src/boot_info.c`. |
 | `LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK` | `0` | Call `platform_boot_info_fill()` to add external-memory status and board data. |
+| `LAUNCHCORE_BOOTLOADER_COPIES` | `1` with a first stage; firmware without either stops | Two bootloader copies behind a first stage (`docs/two_bootloader_copies.md`). Set `LAUNCHCORE_FIRST_STAGE_HANDOFF` and `LAUNCHCORE_BOOTLOADER_RAM_BASE`, or opt out with `0` when the board has no room. Host builds default to `0`. |
+| `LAUNCHCORE_FLASH_TORN_BUS_FAULT` | unset | STM32H7 with two copies: `1`, a torn flash word is a bus fault (`launchcore/read_guard.h`). |
+| `LAUNCHCORE_FLASH_ECCR`, `LAUNCHCORE_FLASH_ECC_FLAGS` | unset | STM32G4/H5/U5/L5: the flash register with the double-ECC flag and the write-1-to-clear flags. Then `NMI_Handler` must call `launchcore_flash_ecc_nmi()`, in the bootloader and the application, besides its own NMI work (`launchcore/read_guard.h`). With two copies one of these or `LAUNCHCORE_FLASH_TORN_BUS_FAULT` is required. |
+| `LAUNCHCORE_FLASH_ECCC_REG`, `LAUNCHCORE_FLASH_ECCC_FLAG` | unset | STM32H5: FLASH_ECCCORR and its ECCC bit, cleared with the others. |
+| `LAUNCHCORE_FLASH_ACR` | unset | STM32G4: FLASH_ACR; the read guard flushes the flash data cache. |
+| `LAUNCHCORE_FLASH_ICACHE_CR` | unset | STM32U5/H5 with the ICACHE on: ICACHE_CR; invalidated in the NMI and the read guard. |
 | `LAUNCHCORE_THERMAL` | `0` | Thermal protection in the bootloader: compile `bootloader/src/thermal_boot.c` and supply the `platform_thermal_*` hooks (`docs/thermal.md`; STM32H7: the stm32h7_external_basic template; STM32G4: `launchcore/drivers/stm32g4_thermal.h`, wired in the board's `platform.c`). |
 | `LAUNCHCORE_BOOT_INFO_REGION_SIZE` | `128u` | Bytes reserved for the block; match the linker generator's `BOOT_INFO_SIZE`. |
 | `LAUNCHCORE_BOOT_INFO_ADDR` | unset | Fixed block address; unset uses the linker symbol `__launchcore_boot_info_start`. |

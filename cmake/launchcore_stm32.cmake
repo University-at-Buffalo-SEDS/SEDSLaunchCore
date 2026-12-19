@@ -731,27 +731,62 @@ endfunction()
 #     RAM_BASE <addr>       where the bootloader is loaded and runs
 #     HANDOFF <addr>        LAUNCHCORE_FIRST_STAGE_HANDOFF
 #     STACK <addr>          top of the first stage's own small stack (not in RAM_BASE..)
+#     [CHIP <family>]       STM32H7 (default), STM32G4, STM32H5, STM32U5, STM32L5
+#     [SYSTEM_LOADER <addr>] the ROM loader started when no copy is good; default
+#                           per family (STM32H5: 0x0BF97000, H543/553 need 0x0BFA4000)
 #     [BASE <addr>]         default 0x08000000
-#     [CPU <cpu>])          default cortex-m7
+#     [CPU <cpu>])          default: cortex-m7 for STM32H7, cortex-m4 for STM32G4,
+#                           cortex-m33 for the others
 #
-# Makes <target>.bin next to the ELF. STM32H72x/73x.
+# Makes <target>.bin next to the ELF.
 function(launchcore_add_first_stage target)
-  cmake_parse_arguments(FS "" "COPY_A;COPY_B;COPY_SIZE;RAM_BASE;HANDOFF;STACK;BASE;CPU" "" ${ARGN})
+  cmake_parse_arguments(FS "" "COPY_A;COPY_B;COPY_SIZE;RAM_BASE;HANDOFF;STACK;CHIP;SYSTEM_LOADER;BASE;CPU" "" ${ARGN})
   foreach(_arg COPY_A COPY_B COPY_SIZE RAM_BASE HANDOFF STACK)
     if("${FS_${_arg}}" STREQUAL "")
       message(FATAL_ERROR "launchcore_add_first_stage requires ${_arg}")
     endif()
   endforeach()
+  if(NOT FS_CHIP)
+    set(FS_CHIP STM32H7)
+  endif()
+  set(_chips STM32H7 STM32G4 STM32H5 STM32U5 STM32L5)
+  if(NOT FS_CHIP IN_LIST _chips)
+    message(FATAL_ERROR "launchcore_add_first_stage: CHIP ${FS_CHIP} is not one of ${_chips}")
+  endif()
   if(NOT FS_BASE)
     set(FS_BASE 0x08000000)
   endif()
+  # The first stage's stack (its top 8 bytes hold the NMI note on the ECC
+  # chips; it needs far less than 512 bytes) must not overlap where the
+  # bootloader is loaded or the hand-off block.
+  math(EXPR _stack "${FS_STACK}")
+  math(EXPR _stack_low "${FS_STACK} - 512")
+  math(EXPR _ram "${FS_RAM_BASE}")
+  math(EXPR _ram_end "${FS_RAM_BASE} + ${FS_COPY_SIZE}")
+  math(EXPR _handoff "${FS_HANDOFF}")
+  math(EXPR _handoff_end "${FS_HANDOFF} + 16")
+  if(_stack_low LESS _ram_end AND _stack GREATER _ram)
+    message(FATAL_ERROR "launchcore_add_first_stage: STACK ${FS_STACK} (512 bytes below it) overlaps RAM_BASE ${FS_RAM_BASE} + COPY_SIZE")
+  endif()
+  if(_stack_low LESS _handoff_end AND _stack GREATER _handoff)
+    message(FATAL_ERROR "launchcore_add_first_stage: STACK ${FS_STACK} (512 bytes below it) overlaps HANDOFF ${FS_HANDOFF}")
+  endif()
   if(NOT FS_CPU)
-    set(FS_CPU cortex-m7)
+    if(FS_CHIP STREQUAL "STM32H7")
+      set(FS_CPU cortex-m7)
+    elseif(FS_CHIP STREQUAL "STM32G4")
+      set(FS_CPU cortex-m4)
+    else()
+      set(FS_CPU cortex-m33)
+    endif()
   endif()
   set(_dir "${_LAUNCHCORE_ROOT_DIR}/bootloader/first_stage")
-  add_executable(${target} "${_dir}/stm32h7_first_stage.c")
+  add_executable(${target} "${_dir}/first_stage.c")
   target_include_directories(${target} PRIVATE "${_LAUNCHCORE_ROOT_DIR}/bootloader/include")
-  set(_defs)
+  set(_defs "FIRST_STAGE_CHIP_${FS_CHIP}")
+  if(FS_SYSTEM_LOADER)
+    list(APPEND _defs "FIRST_STAGE_SYSTEM_LOADER=${FS_SYSTEM_LOADER}u")
+  endif()
   foreach(_arg COPY_A COPY_B COPY_SIZE RAM_BASE HANDOFF STACK)
     list(APPEND _defs "FIRST_STAGE_${_arg}=${FS_${_arg}}u")
   endforeach()

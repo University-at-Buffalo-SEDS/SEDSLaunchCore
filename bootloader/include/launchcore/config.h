@@ -12,6 +12,14 @@
 #include LAUNCHCORE_CONFIG_FILE
 #endif
 
+/* 1 when compiling for a Cortex-M chip (not for a host, including 32-bit ARM
+ * Linux hosts). */
+#if defined(__ARM_ARCH_PROFILE) && __ARM_ARCH_PROFILE == 'M'
+#define LAUNCHCORE_TARGET_CORTEX_M 1
+#else
+#define LAUNCHCORE_TARGET_CORTEX_M 0
+#endif
+
 /* Version of this bootloader build. Bundles carrying a newer bootloader
  * version are installed; boards must raise it with every bootloader release. */
 #ifndef LAUNCHCORE_BOOTLOADER_VERSION
@@ -108,13 +116,35 @@
 #define LAUNCHCORE_BOOT_INFO_PLATFORM_HOOK 0
 #endif
 
-/* 1: two bootloader copies behind a first stage that is never updated
- * (docs/two_bootloader_copies.md). Compile bootloader/src/bootloader_copies.c
- * and set, the same in bootloader, application and first stage:
+/* Two bootloader copies behind a first stage that is never updated
+ * (docs/two_bootloader_copies.md): the default on every chip since 4.0.0.
+ * Compile bootloader/src/bootloader_copies.c and set, the same in bootloader,
+ * application and first stage:
  *   LAUNCHCORE_FIRST_STAGE_HANDOFF  16 bytes of RAM the bootloader does not use
- *   LAUNCHCORE_BOOTLOADER_RAM_BASE  where the bootloader is loaded and runs */
+ *   LAUNCHCORE_BOOTLOADER_RAM_BASE  where the bootloader is loaded and runs
+ * A board with both set gets 1. A board without room for two copies opts out
+ * explicitly with LAUNCHCORE_BOOTLOADER_COPIES 0; a firmware build that does
+ * neither stops here. Host builds (tests, simulators) default to 0. */
 #ifndef LAUNCHCORE_BOOTLOADER_COPIES
+#if defined(LAUNCHCORE_FIRST_STAGE_HANDOFF) && defined(LAUNCHCORE_BOOTLOADER_RAM_BASE)
+#define LAUNCHCORE_BOOTLOADER_COPIES 1
+#elif !LAUNCHCORE_TARGET_CORTEX_M
 #define LAUNCHCORE_BOOTLOADER_COPIES 0
+#else
+#error "LaunchCore 4: two bootloader copies are the default. Set LAUNCHCORE_FIRST_STAGE_HANDOFF and LAUNCHCORE_BOOTLOADER_RAM_BASE (docs/two_bootloader_copies.md), or opt out with #define LAUNCHCORE_BOOTLOADER_COPIES 0 if the board has no room"
+#endif
+#endif
+#if LAUNCHCORE_BOOTLOADER_COPIES && LAUNCHCORE_TARGET_CORTEX_M
+#if !defined(LAUNCHCORE_FIRST_STAGE_HANDOFF) || !defined(LAUNCHCORE_BOOTLOADER_RAM_BASE)
+#error "LAUNCHCORE_BOOTLOADER_COPIES 1 needs LAUNCHCORE_FIRST_STAGE_HANDOFF and LAUNCHCORE_BOOTLOADER_RAM_BASE"
+#endif
+/* How a flash word torn by a power loss reads (launchcore/read_guard.h):
+ * STM32H7 says LAUNCHCORE_FLASH_TORN_BUS_FAULT 1, the ECC chips (G4, H5, U5,
+ * L5) set LAUNCHCORE_FLASH_ECCR. Guessing wrong would hang a board on a torn
+ * mark, so the board must say. */
+#if defined(LAUNCHCORE_FLASH_ECCR) == (defined(LAUNCHCORE_FLASH_TORN_BUS_FAULT) && LAUNCHCORE_FLASH_TORN_BUS_FAULT)
+#error "Two bootloader copies: set either LAUNCHCORE_FLASH_TORN_BUS_FAULT 1 (STM32H7) or LAUNCHCORE_FLASH_ECCR and LAUNCHCORE_FLASH_ECC_FLAGS (STM32G4/H5/U5/L5), see launchcore/read_guard.h"
+#endif
 #endif
 
 /* 1: thermal protection in the bootloader (docs/thermal.md, launchcore/thermal.h).

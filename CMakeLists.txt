@@ -119,6 +119,14 @@ if(NOT LAUNCHCORE_SIGNING)
   launchcore_report_no_sign("launchcore_bootloader.elf (${LAUNCHCORE_BOARD})")
 endif()
 
+# The reference builds here (BSP templates, example boards) are single
+# bootloaders built without a board configuration file: they opt out of the
+# two-copy default explicitly (config.h). Real boards choose in their own
+# LAUNCHCORE_CONFIG_FILE.
+if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
+  add_compile_definitions(LAUNCHCORE_BOOTLOADER_COPIES=0)
+endif()
+
 set(LAUNCHCORE_CORE_SOURCES
   bootloader/src/app_install.c
   bootloader/src/boot_info.c
@@ -381,19 +389,24 @@ if(BUILD_TESTING)
   add_test(NAME bundle_split COMMAND test_bundle_split)
 
   # Two bootloader copies: the real first stage and update code on a simulated
-  # board. Own copies of the sources that depend on LAUNCHCORE_BOOTLOADER_COPIES.
-  add_executable(test_bootloader_copies tests/unit/test_bootloader_copies.c
-    bootloader/first_stage/stm32h7_first_stage.c
-    bootloader/src/bootloader_copies.c bootloader/src/bundle.c bootloader/src/bootloader_update.c
-    bootloader/src/boot_info.c update_lib/src/bundle_update.c update_lib/src/confirm_boot.c
-    update_lib/src/boot_info_read.c)
-  target_include_directories(test_bootloader_copies PRIVATE tests/fixtures)
-  target_compile_definitions(test_bootloader_copies PRIVATE
-    "LAUNCHCORE_CONFIG_FILE=\"copies_config.h\"" FIRST_STAGE_HOST_TEST
-    FIRST_STAGE_COPY_A=0x20000u FIRST_STAGE_COPY_B=0x22000u FIRST_STAGE_COPY_SIZE=0x2000u
-    FIRST_STAGE_RAM_BASE=0x24000000u FIRST_STAGE_HANDOFF=0xF0000000u)
-  target_link_libraries(test_bootloader_copies PRIVATE launchcore_update_lib)
-  add_test(NAME bootloader_copies COMMAND test_bootloader_copies)
+  # board, once per chip family (watchdog, flash word, how a torn word reads).
+  # Own copies of the sources that depend on LAUNCHCORE_BOOTLOADER_COPIES.
+  foreach(_chip STM32H7 STM32G4 STM32H5 STM32U5 STM32L5)
+    string(TOLOWER "${_chip}" _chip_lower)
+    set(_t test_bootloader_copies_${_chip_lower})
+    add_executable(${_t} tests/unit/test_bootloader_copies.c
+      bootloader/first_stage/first_stage.c
+      bootloader/src/bootloader_copies.c bootloader/src/bundle.c bootloader/src/bootloader_update.c
+      bootloader/src/boot_info.c update_lib/src/bundle_update.c update_lib/src/confirm_boot.c
+      update_lib/src/boot_info_read.c)
+    target_include_directories(${_t} PRIVATE tests/fixtures bootloader/first_stage)
+    target_compile_definitions(${_t} PRIVATE
+      "LAUNCHCORE_CONFIG_FILE=\"copies_config.h\"" FIRST_STAGE_HOST_TEST FIRST_STAGE_CHIP_${_chip}
+      FIRST_STAGE_COPY_A=0x20000u FIRST_STAGE_COPY_B=0x22000u FIRST_STAGE_COPY_SIZE=0x2000u
+      FIRST_STAGE_RAM_BASE=0x24000000u FIRST_STAGE_HANDOFF=0xF0000000u FIRST_STAGE_STACK=0xF0001000u)
+    target_link_libraries(${_t} PRIVATE launchcore_update_lib)
+    add_test(NAME bootloader_copies_${_chip_lower} COMMAND ${_t})
+  endforeach()
 
   add_executable(test_delta_update tests/unit/test_delta_update.c)
   target_link_libraries(test_delta_update PRIVATE launchcore_update_lib)
