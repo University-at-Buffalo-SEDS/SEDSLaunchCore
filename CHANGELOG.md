@@ -40,6 +40,12 @@ Breaking: two bootloader copies are the default on every chip.
 - `test_bootloader_copies` runs once per family, with that family's watchdog,
   flash word, torn-word behaviour, ECC flag state (a left-over ECCC hides a
   double error) and the G4 data cache; a power loss tears any word of a write.
+  The NMI can also come late, after any of the reads that follow the torn one.
+- The first stage reads ECCD before its torn note, so an NMI taken between the
+  two reads cannot hide a torn mark.
+- An STM32G4 build without `LAUNCHCORE_FLASH_ACR`, or an STM32H5 build without
+  `LAUNCHCORE_FLASH_ECCC_REG`, stops with an error (keyed on the CMSIS part
+  macro) instead of silently losing the cache flush or the ECCCORR clear.
 - LaunchCore's own reference builds (BSP templates, examples) opt out
   explicitly; their two-copy versions are still to come.
 

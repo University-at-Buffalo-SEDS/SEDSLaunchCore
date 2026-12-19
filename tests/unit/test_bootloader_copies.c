@@ -92,6 +92,15 @@ static bool torn_read(void)
     return true;
 }
 #endif
+#if FS_TORN_NMI
+static int nmi_defer, nmi_countdown;
+void first_stage_nmi(void);
+static void torn_nmi(void)
+{
+    if (nmi_defer == 0) first_stage_nmi();
+    else if (nmi_countdown == 0) nmi_countdown = nmi_defer + 1; /* the wrapper counts this read too */
+}
+#endif
 static bool watchdog;
 static uint32_t jumped;
 static jmp_buf reset_jump;
@@ -99,7 +108,20 @@ static int power_after = -1; /* flash writes until the power fails */
 
 /* ------------------------------------------------ the chip, as the first stage sees it */
 
+/* A real NMI is taken some instructions after the read that raised it
+ * (nmi_defer, see torn_nmi()): 0 = at once, in the read; k > 0 = right after
+ * the k-th first_stage_get() that follows the torn read, so every gap between
+ * two reads is tried. */
+static uint32_t first_stage_get_raw(uint32_t a);
 uint32_t first_stage_get(uint32_t a)
+{
+    const uint32_t v = first_stage_get_raw(a);
+#if FS_TORN_NMI
+    if (nmi_countdown > 0 && --nmi_countdown == 0) first_stage_nmi();
+#endif
+    return v;
+}
+static uint32_t first_stage_get_raw(uint32_t a)
 {
     uint32_t v;
     assert(a % 4u == 0u);
@@ -123,9 +145,9 @@ uint32_t first_stage_get(uint32_t a)
     memcpy(&v, flash + a, 4u);
 #if FS_TORN_NMI
 #ifdef FS_FLASH_ACR
-    if (torn[a / WORD] && (acr & FS_FLASH_ACR_DCEN) == 0u && torn_read()) first_stage_nmi();
+    if (torn[a / WORD] && (acr & FS_FLASH_ACR_DCEN) == 0u && torn_read()) torn_nmi();
 #else
-    if (torn[a / WORD] && torn_read()) first_stage_nmi(); /* and the stored data */
+    if (torn[a / WORD] && torn_read()) torn_nmi(); /* and the stored data */
 #endif
 #else
     if (torn[a / WORD]) return 0xDEADDEADu; /* ignored bus fault */
@@ -479,6 +501,19 @@ static void test_torn_confirmation(void)
 }
 
 #if FS_TORN_NMI
+/* The NMI comes late, in every gap between the reads that follow the torn one:
+ * the torn confirmation must still be seen (ECCD read before the note). */
+static void test_late_nmi(void)
+{
+    for (int k = 1; k <= 8; ++k) {
+        nmi_defer = k;
+        nmi_countdown = 0;
+        test_torn_confirmation();
+    }
+    nmi_defer = 0;
+    nmi_countdown = 0;
+}
+
 /* A corrected single error earlier left ECCC set: without clearing it first, a
  * torn mark would read as set with no NMI at all. */
 static void test_left_over_single_error(void)
@@ -543,6 +578,7 @@ int main(void)
     test_torn_confirmation();
 #if FS_TORN_NMI
     test_left_over_single_error();
+    test_late_nmi();
 #endif
     test_refusals();
     return 0;

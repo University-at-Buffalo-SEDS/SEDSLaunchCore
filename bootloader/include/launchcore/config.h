@@ -145,6 +145,20 @@
 #if defined(LAUNCHCORE_FLASH_ECCR) == (defined(LAUNCHCORE_FLASH_TORN_BUS_FAULT) && LAUNCHCORE_FLASH_TORN_BUS_FAULT)
 #error "Two bootloader copies: set either LAUNCHCORE_FLASH_TORN_BUS_FAULT 1 (STM32H7) or LAUNCHCORE_FLASH_ECCR and LAUNCHCORE_FLASH_ECC_FLAGS (STM32G4/H5/U5/L5), see launchcore/read_guard.h"
 #endif
+/* The family extras read_guard needs, keyed on the CMSIS part/family macros
+ * the board already defines: the G4 data cache must be flushed before a
+ * guarded read, and the H5 keeps ECCC in a register of its own. */
+#if (defined(STM32G4) || defined(STM32G431xx) || defined(STM32G441xx) || defined(STM32G471xx) || \
+     defined(STM32G473xx) || defined(STM32G474xx) || defined(STM32G483xx) || defined(STM32G484xx) || \
+     defined(STM32G491xx) || defined(STM32G4A1xx) || defined(STM32GBK1CB)) && \
+    defined(LAUNCHCORE_FLASH_ECCR) && !defined(LAUNCHCORE_FLASH_ACR)
+#error "Two bootloader copies on STM32G4: also set LAUNCHCORE_FLASH_ACR (the data cache is flushed before a guarded read), see launchcore/read_guard.h"
+#endif
+#if (defined(STM32H5) || defined(STM32H503xx) || defined(STM32H523xx) || defined(STM32H533xx) || \
+     defined(STM32H562xx) || defined(STM32H563xx) || defined(STM32H573xx)) && \
+    defined(LAUNCHCORE_FLASH_ECCR) && !defined(LAUNCHCORE_FLASH_ECCC_REG)
+#error "Two bootloader copies on STM32H5: also set LAUNCHCORE_FLASH_ECCC_REG and LAUNCHCORE_FLASH_ECCC_FLAG (FLASH_ECCCORR), see launchcore/read_guard.h"
+#endif
 #endif
 
 /* 1: thermal protection in the bootloader (docs/thermal.md, launchcore/thermal.h).

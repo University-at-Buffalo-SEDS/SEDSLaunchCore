@@ -84,7 +84,9 @@ static void torn_forget(void)
 static bool torn_seen(void)
 {
     barrier();
-    return get(TORN_NOTE) != 0u || (get(FS_ECCR) & FS_ECCD_MASK) != 0u;
+    /* ECCD first: an NMI taken between the two reads clears ECCD and sets the
+     * note, so reading the note second still sees it. */
+    return (get(FS_ECCR) & FS_ECCD_MASK) != 0u || get(TORN_NOTE) != 0u;
 }
 #else
 static void torn_forget(void) {}

@@ -72,7 +72,8 @@ set. So:
 - the board sets `LAUNCHCORE_FLASH_ECCR` and `LAUNCHCORE_FLASH_ECC_FLAGS`
   (H5 also `LAUNCHCORE_FLASH_ECCC_REG`/`_FLAG` for FLASH_ECCCORR, G4 also
   `LAUNCHCORE_FLASH_ACR` so the guard flushes the flash data cache, U5/H5
-  with the ICACHE on `LAUNCHCORE_FLASH_ICACHE_CR`) and calls
+  with the ICACHE on `LAUNCHCORE_FLASH_ICACHE_CR`; a G4 or H5 build without its
+  extra stops with an error) and calls
   `launchcore_flash_ecc_nmi()` from `NMI_Handler` in the bootloader *and* the
   application, in addition to its own NMI work (clock security system etc.).
   `launchcore/read_guard.h` then clears the flags before each guarded read and
