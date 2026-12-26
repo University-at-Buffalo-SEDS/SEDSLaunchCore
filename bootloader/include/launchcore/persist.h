@@ -82,6 +82,42 @@ launchcore_persist_status_t launchcore_persist_delete_strict(uint32_t key,
 launchcore_persist_status_t launchcore_persist_provision_virgin_strict(uint32_t key,
     const void *value, size_t value_size, launchcore_persist_strict_info_t *info);
 
+/* Free space and compaction on demand (strict journal, exclusive owner, same
+ * rules as the strict writers). A strict write that finds no room for its
+ * record compacts first: it erases the other bank, which stalls code fetches
+ * from that flash bank for the erase time. A board that must not compact at
+ * some phase (in flight) calls reserve beforehand, at a quiet time, with the
+ * room the writes of that phase need. */
+/* Bytes of one record: a 24-byte header plus the value, rounded up to the
+ * layout's persistent_data_write_size (a power of two). */
+#define LAUNCHCORE_PERSIST_RECORD_HEADER_SIZE 24u
+#define LAUNCHCORE_PERSIST_RECORD_SPAN(value_size, write_size) \
+    ((((uint32_t)LAUNCHCORE_PERSIST_RECORD_HEADER_SIZE + (uint32_t)(value_size)) + \
+      (uint32_t)(write_size) - 1u) & ~((uint32_t)(write_size) - 1u))
+typedef struct {
+    uint32_t bank_size;  /* bytes per bank, header included */
+    uint32_t used;       /* offset of the next record in the active bank */
+    uint32_t free;       /* bytes appends get before a write must compact */
+    uint32_t live;       /* records area end after a compaction */
+    uint32_t free_after; /* free bytes right after a compaction */
+} launchcore_persist_space_t;
+/* Read-only: never initializes, formats, compacts, erases or writes. HEALTHY
+ * journal only (VIRGIN returns NOT_FOUND; corrupt, ambiguous and IO faults as
+ * probe). space and info may change on any return. */
+launchcore_persist_status_t launchcore_persist_space_strict(launchcore_persist_space_t *space,
+    launchcore_persist_strict_info_t *info);
+/* Compacts now when fewer than min_free bytes are free, so that min_free bytes
+ * of appends need no compaction; writes nothing when enough is free. Same
+ * journaled sequence as a strict write's compaction, without a new record:
+ * the other bank is erased and gets the latest record of every key
+ * (tombstones included), and its commit word is programmed last, so a power
+ * loss leaves the old bank authoritative (the boot repair erases the
+ * uncommitted bank). NO_SPACE, with nothing written, when even a compacted
+ * bank has less than min_free free. *compacted (optional) reports a
+ * compaction. Healthy journal only, as the strict writers. */
+launchcore_persist_status_t launchcore_persist_reserve_strict(uint32_t min_free, bool *compacted,
+    launchcore_persist_strict_info_t *info);
+
 /* Opt-in boot repair of interrupted writes, for the exclusive storage owner
  * before any other storage user exists. It changes storage only when strict
  * health is CORRUPT/AMBIGUOUS because of a power loss inside a LaunchCore

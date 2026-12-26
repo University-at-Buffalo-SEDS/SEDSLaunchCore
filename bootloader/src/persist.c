@@ -809,6 +809,99 @@ launchcore_persist_status_t launchcore_persist_provision_virgin_strict(uint32_t 
     return strict_write_result(strict_write_value(key, value, size, 0u, true, info), info);
 }
 
+_Static_assert(sizeof(persist_record_header_t) == LAUNCHCORE_PERSIST_RECORD_HEADER_SIZE,
+    "LAUNCHCORE_PERSIST_RECORD_HEADER_SIZE");
+
+/* Selection, the active bank's append offset and its compacted size. */
+static launchcore_persist_status_t strict_space(persist_bank_t banks[2], unsigned *active,
+    launchcore_persist_space_t *space, launchcore_persist_strict_info_t *info)
+{
+    *space = (launchcore_persist_space_t){0};
+    launchcore_persist_status_t status = strict_select(banks, active, info);
+    if (status != LAUNCHCORE_PERSIST_OK) return status;
+    if (info->health != LAUNCHCORE_PERSIST_HEALTH_HEALTHY) return LAUNCHCORE_PERSIST_NOT_FOUND;
+    const persist_bank_t *bank = &banks[*active];
+    strict_cursor_t cursor = {records_offset(), 0u};
+    for (;;) {
+        persist_record_header_t header;
+        uint8_t value[LAUNCHCORE_PERSIST_MAX_VALUE_SIZE];
+        bool end;
+        status = strict_next(bank, &cursor, &header, value, &end, info);
+        if (status != LAUNCHCORE_PERSIST_OK) return status;
+        if (end) break;
+    }
+    uint32_t live;
+    status = strict_copy_latest(bank, NULL, &live, info);
+    if (status != LAUNCHCORE_PERSIST_OK) return status;
+    space->bank_size = bank->size;
+    space->used = cursor.offset;
+    space->free = bank->size - cursor.offset;
+    space->live = live;
+    space->free_after = bank->size - live;
+    return LAUNCHCORE_PERSIST_OK;
+}
+
+launchcore_persist_status_t launchcore_persist_space_strict(launchcore_persist_space_t *space,
+    launchcore_persist_strict_info_t *info)
+{
+    if (info == NULL || space == NULL) return LAUNCHCORE_PERSIST_INVALID_ARGUMENT;
+    *info = (launchcore_persist_strict_info_t){0};
+    persist_bank_t banks[2];
+    unsigned active = 0u;
+    return strict_space(banks, &active, space, info);
+}
+
+static launchcore_persist_status_t strict_reserve(uint32_t min_free, bool *compacted,
+    launchcore_persist_strict_info_t *info)
+{
+    const launchcore_storage_driver_t *storage = launchcore_storage_driver();
+    if (storage == NULL || storage->write == NULL || storage->erase == NULL)
+        return LAUNCHCORE_PERSIST_INVALID_ARGUMENT;
+    persist_bank_t banks[2];
+    unsigned active = 0u;
+    launchcore_persist_space_t space;
+    launchcore_persist_status_t status = strict_space(banks, &active, &space, info);
+    if (status != LAUNCHCORE_PERSIST_OK) return status;
+    if (space.free >= min_free) return LAUNCHCORE_PERSIST_OK;
+    if (space.free_after < min_free) return LAUNCHCORE_PERSIST_NO_SPACE;
+    if (banks[active].generation >= UINT32_MAX - 1u)
+        return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_AMBIGUOUS);
+    /* As a strict write's compaction: check the older bank's history before
+     * its erase destroys that evidence, copy, re-check the source, commit. */
+    const uint32_t source_sequence = info->max_sequence;
+    status = strict_history(&banks[active ^ 1u], info);
+    if (status != LAUNCHCORE_PERSIST_OK) return status;
+    status = prepare_bank(&banks[active ^ 1u], banks[active].generation + 1u);
+    if (status != LAUNCHCORE_PERSIST_OK) return status;
+    if (compacted != NULL) *compacted = true;
+    uint32_t end;
+    status = strict_copy_latest(&banks[active], &banks[active ^ 1u], &end, info);
+    if (status != LAUNCHCORE_PERSIST_OK) return status;
+    uint32_t last_sequence;
+    status = strict_scan(&banks[active], info, NULL, NULL, NULL, &last_sequence);
+    if (status != LAUNCHCORE_PERSIST_OK) return status;
+    if (last_sequence != source_sequence) return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_AMBIGUOUS);
+    status = strict_commit_checked(&banks[active ^ 1u], source_sequence, info);
+    if (status != LAUNCHCORE_PERSIST_OK) return status;
+    /* Verify: the committed bank is the active one, nothing lost, room made. */
+    const uint32_t generation = banks[active].generation + 1u;
+    status = strict_space(banks, &active, &space, info);
+    if (status != LAUNCHCORE_PERSIST_OK) return status;
+    if (info->bank_generation != generation || info->max_sequence != source_sequence ||
+        space.free < min_free)
+        return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_CORRUPT);
+    return LAUNCHCORE_PERSIST_OK;
+}
+
+launchcore_persist_status_t launchcore_persist_reserve_strict(uint32_t min_free, bool *compacted,
+    launchcore_persist_strict_info_t *info)
+{
+    if (compacted != NULL) *compacted = false;
+    if (info == NULL) return LAUNCHCORE_PERSIST_INVALID_ARGUMENT;
+    *info = (launchcore_persist_strict_info_t){0};
+    return strict_write_result(strict_reserve(min_free, compacted, info), info);
+}
+
 /* Boot-time repair of interrupted writes only. The newest committed bank is
  * the only bank a reader ever trusted, and no erase targets it: compaction and
  * provisioning erase only the other bank, and every commit is the last write

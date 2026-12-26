@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Persistent store: `launchcore_persist_space_strict()` reports the active
+  bank's free bytes and what a compaction would leave free (read-only), and
+  `launchcore_persist_reserve_strict(min_free, ...)` compacts now when fewer
+  than `min_free` bytes are free, so that much of later writes needs no
+  compaction. A strict write that runs out of room compacts by itself, and
+  that erase stalls code fetches from the flash bank for its duration; a board
+  calls the reserve at a quiet time (on the pad) so writes of a later phase
+  (in flight) never compact. Same journaled sequence as a write's compaction
+  (commit word last; a power cut leaves the old bank, which the boot repair
+  keeps). `LAUNCHCORE_PERSIST_RECORD_SPAN(value_size, write_size)` sizes the
+  budget. Additive; the bootloader does not use it (docs/persistent_store.md).
+
 ## 4.1.0
 
 - Bootloader: a flash ECC double error in any boot-flow read is damage, never

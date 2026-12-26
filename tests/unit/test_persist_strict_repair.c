@@ -196,6 +196,7 @@ static void bench_foreign_bank(unsigned width) {
     printf("repair granule%u bench state (full bank 0, foreign metadata in bank 1) then 3000 toggles: PASS\n",width);
 }
 
+#ifndef PERSIST_REPAIR_NO_MAIN /* test_persist_reserve.c reuses this harness */
 int main(void) {
     assert(launchcore_storage_init()==LAUNCHCORE_STORAGE_OK);backing=launchcore_storage_driver();
     for(unsigned width=8;width<=16;width+=8) {
@@ -205,3 +206,4 @@ int main(void) {
     }
     puts("strict interrupted-write repair: PASS");return 0;
 }
+#endif

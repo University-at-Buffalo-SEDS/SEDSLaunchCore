@@ -41,6 +41,42 @@ Applications should reserve a key for their schema version and migrate records
 after a successful firmware update. This API is for settings and small state
 records, not bulk logs or filesystem workloads.
 
+## Free space and compaction on demand
+
+A strict write that finds no room for its record in the active bank compacts
+first: it erases the other bank, copies the latest record of every key into
+it, appends, and commits. The erase stalls code fetches from that flash bank
+for its duration (milliseconds to tens of milliseconds), at whatever moment
+the write happens.
+
+- `launchcore_persist_space_strict(&space, &info)` is read-only. It reports
+  the bank size, the next append offset (`used`), the bytes appends get before
+  a write must compact (`free`), and the records end and free bytes right
+  after a compaction (`live`, `free_after`). HEALTHY journal only (VIRGIN
+  returns `NOT_FOUND`).
+- `launchcore_persist_reserve_strict(min_free, &compacted, &info)` writes
+  nothing when at least `min_free` bytes are free. Otherwise it compacts now,
+  without adding a record: the older bank's history is checked, the other bank
+  is erased and gets the latest record of every key (tombstones included), the
+  source is checked again, and the commit word is programmed last. A power cut
+  leaves the old bank authoritative; `launchcore_persist_repair_interrupted_strict()`
+  erases the uncommitted bank at the next boot. It returns `NO_SPACE`, having
+  written nothing, when even a compacted bank has less than `min_free` free.
+  The caller holds the same exclusive store ownership as for the strict
+  writers.
+- `LAUNCHCORE_PERSIST_RECORD_SPAN(value_size, write_size)` is the bytes one
+  record takes (a 24-byte header plus the value, rounded up to the layout's
+  `persistent_data_write_size`), so a budget is the sum of the spans of the
+  writes to come.
+
+A board that must not compact during some phase (in flight) calls the reserve
+beforehand at a quiet time (on the pad) with the room that phase's writes
+need. `tests/unit/test_persist_reserve.c` checks the space against real
+appends, that the reserve compacts once and the budgeted writes then erase
+nothing (and do erase without it), that tombstones and every committed record
+survive, `NO_SPACE` without writing, and a power cut at every program and
+erase step of the reserve (and inside the repair that follows).
+
 ## Strict journal repair after power loss
 
 The strict reader (`launchcore_persist_probe_strict`/`get_strict`) reports any
