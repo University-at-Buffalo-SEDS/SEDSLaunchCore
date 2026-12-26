@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.1.0
 
 - Bootloader: a flash ECC double error in any boot-flow read is damage, never
   a hang (docs/flash_ecc.md). On STM32G4, H5, U5 and L5 such a word (left by a
