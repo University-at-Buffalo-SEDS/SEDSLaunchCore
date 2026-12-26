@@ -687,10 +687,21 @@ static launchcore_persist_status_t strict_verify_write(uint32_t key, const void 
 
 /* Check observable adjacent history for every predecessor key, not only the
  * requested key, before an erase could destroy that evidence. */
-static launchcore_persist_status_t strict_history(const persist_bank_t *older,
+/* Every key of the older bank, checked as launchcore_persist_get_strict
+ * checks it: a committed successor must not drop a key that is still present
+ * in its predecessor, nor hold an older or a different record at the same
+ * sequence. The reference form below runs get_strict once per older record;
+ * each run re-selects the store (both banks erase-checked and scanned), so a
+ * write on a nearly full 8 KiB bank read about 13 MB. Within one exclusive
+ * write the store does not change after the caller's selection, so the table
+ * form computes the same per-key verdicts from one scan of each bank. */
+#ifndef LAUNCHCORE_PERSIST_HISTORY_KEYS
+#define LAUNCHCORE_PERSIST_HISTORY_KEYS 24u
+#endif
+
+static launchcore_persist_status_t strict_history_per_record(const persist_bank_t *older,
     launchcore_persist_strict_info_t *info)
 {
-    if (older->generation == 0u) return LAUNCHCORE_PERSIST_OK;
     strict_cursor_t cursor = {records_offset(), 0u};
     for (;;) {
         persist_record_header_t header;
@@ -702,6 +713,105 @@ static launchcore_persist_status_t strict_history(const persist_bank_t *older,
         status = launchcore_persist_get_strict(header.key, value, &size, info);
         if (status != LAUNCHCORE_PERSIST_OK && status != LAUNCHCORE_PERSIST_NOT_FOUND) return status;
     }
+}
+
+#if LAUNCHCORE_PERSIST_HISTORY_KEYS > 0u
+typedef struct {
+    uint32_t sequence, value_crc32;
+    uint16_t value_size;
+    uint8_t record; /* launchcore_persist_record_state_t: ABSENT until a record is seen */
+} strict_latest_t;
+typedef struct {
+    uint32_t key;
+    strict_latest_t older, active;
+} strict_history_entry_t;
+
+static void strict_note(strict_latest_t *latest, const persist_record_header_t *header)
+{
+    latest->sequence = header->sequence;
+    latest->value_crc32 = header->value_crc32;
+    latest->value_size = header->value_size;
+    latest->record = (uint8_t)((header->flags & PERSIST_FLAG_DELETED) != 0u ?
+        LAUNCHCORE_PERSIST_RECORD_DELETED : LAUNCHCORE_PERSIST_RECORD_PRESENT);
+}
+
+/* The table form. *fits is false (and nothing checked) when the older bank
+ * holds more keys than the table; the caller then runs the reference form.
+ * Keys are checked in order of first appearance in the older bank, so the
+ * first key that fails is the one the reference form fails on, and info ends
+ * as the reference form's last get_strict leaves it. */
+static __attribute__((noinline)) launchcore_persist_status_t strict_history_table(
+    const persist_bank_t *older, const persist_bank_t *active, bool *fits,
+    launchcore_persist_strict_info_t *info)
+{
+    /* On the stack, no RAM of its own: this frame is smaller than the
+     * per-record form's chain (strict_history_per_record, get_strict,
+     * strict_scan), so a write's deepest stack does not grow. */
+    strict_history_entry_t table[LAUNCHCORE_PERSIST_HISTORY_KEYS];
+    uint8_t value[LAUNCHCORE_PERSIST_MAX_VALUE_SIZE];
+    const launchcore_persist_strict_info_t selected = *info;
+    unsigned keys = 0u, last = 0u;
+    *fits = true;
+    for (unsigned pass = 0u; pass < 2u; ++pass) {
+        const persist_bank_t *bank = pass == 0u ? older : active;
+        strict_cursor_t cursor = {records_offset(), 0u};
+        for (;;) {
+            persist_record_header_t header;
+            bool end;
+            launchcore_persist_status_t status = strict_next(bank, &cursor, &header, value, &end, info);
+            if (status != LAUNCHCORE_PERSIST_OK) return status;
+            if (end) break;
+            unsigned i = 0u;
+            while (i < keys && table[i].key != header.key) ++i;
+            if (pass == 0u) {
+                if (i == keys) {
+                    if (keys == LAUNCHCORE_PERSIST_HISTORY_KEYS) { *fits = false; return LAUNCHCORE_PERSIST_OK; }
+                    table[keys] = (strict_history_entry_t){.key = header.key,
+                        .older.record = LAUNCHCORE_PERSIST_RECORD_ABSENT,
+                        .active.record = LAUNCHCORE_PERSIST_RECORD_ABSENT};
+                    ++keys;
+                }
+                strict_note(&table[i].older, &header);
+                last = i;
+            } else if (i < keys) {
+                strict_note(&table[i].active, &header);
+            }
+        }
+    }
+    for (unsigned i = 0u; i < keys; ++i) {
+        const strict_latest_t *latest = &table[i].active, *previous = &table[i].older;
+        const bool absent = latest->record == LAUNCHCORE_PERSIST_RECORD_ABSENT;
+        *info = selected;
+        info->record = (launchcore_persist_record_state_t)latest->record;
+        if ((absent && previous->record == LAUNCHCORE_PERSIST_RECORD_PRESENT) ||
+            (!absent && (latest->sequence < previous->sequence ||
+              (latest->sequence == previous->sequence &&
+               (latest->record != previous->record || latest->value_size != previous->value_size ||
+                latest->value_crc32 != previous->value_crc32)))))
+            return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_AMBIGUOUS);
+    }
+    if (keys != 0u) {
+        *info = selected;
+        info->record = (launchcore_persist_record_state_t)table[last].active.record;
+    }
+    return LAUNCHCORE_PERSIST_OK;
+}
+#endif
+
+/* banks/active: the caller's strict_select of the unchanged store. Inlined so
+ * the per-record fallback runs no deeper in the stack than it did alone. */
+static inline __attribute__((always_inline)) launchcore_persist_status_t strict_history(
+    const persist_bank_t banks[2], unsigned active,
+    launchcore_persist_strict_info_t *info)
+{
+    const persist_bank_t *older = &banks[active ^ 1u];
+    if (older->generation == 0u) return LAUNCHCORE_PERSIST_OK;
+#if LAUNCHCORE_PERSIST_HISTORY_KEYS > 0u
+    bool fits;
+    launchcore_persist_status_t status = strict_history_table(older, &banks[active], &fits, info);
+    if (status != LAUNCHCORE_PERSIST_OK || fits) return status;
+#endif
+    return strict_history_per_record(older, info);
 }
 
 static launchcore_persist_status_t strict_write_value(uint32_t key, const void *value,
@@ -736,7 +846,7 @@ static launchcore_persist_status_t strict_write_value(uint32_t key, const void *
         return strict_fault(info, LAUNCHCORE_PERSIST_HEALTH_AMBIGUOUS);
     uint32_t offset = records_offset();
     if (!provision) {
-        status = strict_history(&banks[active ^ 1u], info);
+        status = strict_history(banks, active, info);
         if (status != LAUNCHCORE_PERSIST_OK) return status;
         uint32_t last_sequence;
         /* Strict selection already scanned all bytes. scan_end is NOT used:
@@ -869,7 +979,7 @@ static launchcore_persist_status_t strict_reserve(uint32_t min_free, bool *compa
     /* As a strict write's compaction: check the older bank's history before
      * its erase destroys that evidence, copy, re-check the source, commit. */
     const uint32_t source_sequence = info->max_sequence;
-    status = strict_history(&banks[active ^ 1u], info);
+    status = strict_history(banks, active, info);
     if (status != LAUNCHCORE_PERSIST_OK) return status;
     status = prepare_bank(&banks[active ^ 1u], banks[active].generation + 1u);
     if (status != LAUNCHCORE_PERSIST_OK) return status;

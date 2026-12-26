@@ -77,6 +77,35 @@ nothing (and do erase without it), that tombstones and every committed record
 survive, `NO_SPACE` without writing, and a power cut at every program and
 erase step of the reserve (and inside the repair that follows).
 
+## Cost of a strict write
+
+Before appending, a strict write (and the reserve) checks the older bank's
+history: every key the older bank holds must still be in the newer bank
+unless it was deleted there, never at an older sequence, and identical at an
+equal sequence (the same check `launchcore_persist_get_strict` makes for one
+key). It scans each bank once into a table of up to
+`LAUNCHCORE_PERSIST_HISTORY_KEYS` keys (24 by default, on the stack) and checks
+the keys in order of first appearance, so the first failure and the reported
+info are those of the per-key check. An older bank with more keys
+falls back to running `get_strict` per older record, which reads the whole
+store once per record (about 1.18 million reads, 13.7 MB, for one write on a
+nearly full 8 KiB bank). Measured with `tests/unit/test_persist_history.c`, one
+write on a nearly full bank whose predecessor is as full:
+
+| Banks | Write unit | Records per bank | Reads | Bytes read |
+| --- | --- | --- | --- | --- |
+| 8 KiB | 16 B | 254 | 10,187 | 115,536 |
+| 2 KiB | 8 B | 61 | 2,516 | 28,792 |
+
+The same test compares the table form with the per-record form on generated
+histories (valid, and with each violation), more keys than the table, and
+every image a power cut leaves in a strict write, delete, reserve and boot
+repair: the same status, info and flash image every time. The table's frame
+(1,040 B at -Os on Cortex-M4/M7/M33) is smaller than the per-record chain it
+replaces, so the deepest stack of a write is unchanged: 1,576 B from
+`launchcore_persist_set_strict`, as before. A static table was tried first;
+its 1,152 B overflowed the RAM of a board application.
+
 ## Strict journal repair after power loss
 
 The strict reader (`launchcore_persist_probe_strict`/`get_strict`) reports any

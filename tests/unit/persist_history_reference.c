@@ -1,0 +1,17 @@
+/* The strict journal with the per-record history check (one
+ * launchcore_persist_get_strict per older-bank record), built beside the real
+ * one under ref_ names for test_persist_history.c. */
+#define LAUNCHCORE_PERSIST_HISTORY_KEYS 0u
+#define launchcore_persist_init ref_launchcore_persist_init
+#define launchcore_persist_get ref_launchcore_persist_get
+#define launchcore_persist_set ref_launchcore_persist_set
+#define launchcore_persist_delete ref_launchcore_persist_delete
+#define launchcore_persist_probe_strict ref_launchcore_persist_probe_strict
+#define launchcore_persist_get_strict ref_launchcore_persist_get_strict
+#define launchcore_persist_set_strict ref_launchcore_persist_set_strict
+#define launchcore_persist_delete_strict ref_launchcore_persist_delete_strict
+#define launchcore_persist_provision_virgin_strict ref_launchcore_persist_provision_virgin_strict
+#define launchcore_persist_space_strict ref_launchcore_persist_space_strict
+#define launchcore_persist_reserve_strict ref_launchcore_persist_reserve_strict
+#define launchcore_persist_repair_interrupted_strict ref_launchcore_persist_repair_interrupted_strict
+#include "../../bootloader/src/persist.c"

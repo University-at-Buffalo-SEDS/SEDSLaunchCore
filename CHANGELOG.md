@@ -13,6 +13,24 @@
   (commit word last; a power cut leaves the old bank, which the boot repair
   keeps). `LAUNCHCORE_PERSIST_RECORD_SPAN(value_size, write_size)` sizes the
   budget. Additive; the bootloader does not use it (docs/persistent_store.md).
+- Persistent store: a strict write (set, delete, reserve) no longer reads the
+  whole store once per record of the older bank. Its history check ran
+  `launchcore_persist_get_strict` for every older record, and each of those
+  re-selected the store (both banks erase-checked and scanned): one write on
+  a nearly full 8 KiB bank read the flash about 1.18 million times (13.7 MB;
+  2 KiB banks: 73,000 times, 0.86 MB), tens to hundreds of milliseconds on a
+  microcontroller, for every write including a board's in-flight ones. It
+  now scans each bank once into a table of the older bank's keys and applies
+  the same per-key checks: 10,187 reads (116 KB) on the 8 KiB bank, 2,516
+  (29 KB) on the 2 KiB one. Same results on every image
+  (`tests/unit/test_persist_history.c` compares it with the per-record form
+  on generated, violating, more-keys-than-the-table and power-cut images);
+  more than `LAUNCHCORE_PERSIST_HISTORY_KEYS` (24) keys in the older bank use
+  the per-record form. The table is on the stack in a frame smaller than the
+  per-record chain, so the deepest stack of a write is unchanged (1,576 B from
+  `launchcore_persist_set_strict` at -Os on Cortex-M4/M7/M33) and no RAM is
+  added; about 440 B more code. The bootloader does not link the strict
+  writers.
 
 ## 4.1.0
 
