@@ -17,12 +17,23 @@
 - `launchcore/flash_ecc_chips.h`: the ECC registers of the G4, H5, U5 and L5,
   picked by the CMSIS part macro when the board sets no `LAUNCHCORE_FLASH_ECCR`
   (opt out: `LAUNCHCORE_FLASH_ECC_AUTO 0`). STM32H7 boards opt in with
-  `LAUNCHCORE_FLASH_TORN_BUS_FAULT 1`. The application is unchanged.
+  `LAUNCHCORE_FLASH_TORN_BUS_FAULT 1` (required on two-copy H7 builds; any
+  bus fault in a guarded read, external memory included, then counts as
+  damage). The application is unchanged.
 - Fix: `launchcore_metadata_read_latest()` returned `ERR_STORAGE` without
   writing its output, and the bootloader ignored the status and booted from an
   uninitialised record (it could adopt an image and commit over intact
   metadata). The output is now the default record on a storage error, and the
   bootloader goes to recovery without committing, as for a failed storage init.
+- Known limits (docs/flash_ecc.md, "Limits"): flags are checked once per read
+  call, so an earlier ECCC in the same read can hide a later ECCD
+  (the CRC/hash still rejects the data); a guarded double error is not checked
+  against the read's address, so a code-fetch double error can mark a good
+  slot BAD with `LAUNCHCORE_VERIFY_AT_BOOT`; builds without
+  `LAUNCHCORE_VERIFY_AT_BOOT` read the vector table unguarded (a torn word
+  there resets in a loop); other `launchcore_metadata_read_latest()` callers
+  get the default record on `ERR_STORAGE` and some would commit it, so
+  external-flash boards must check the status.
 
 ## 4.0.0
 

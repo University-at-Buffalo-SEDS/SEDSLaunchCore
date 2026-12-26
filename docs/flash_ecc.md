@@ -47,6 +47,42 @@ it):
   whose bootloader has its own NMI handler sets `LAUNCHCORE_BOARD_NMI_HANDLER`
   and calls `launchcore_flash_ecc_nmi()` from it.
 
+## Limits
+
+- **One flag check per read call.** The guard clears the flags before a read
+  and checks them after it. A read covers up to 256 B or a whole metadata
+  record, so it spans several flash words. An ECCC (single error, corrected)
+  recorded by an earlier word of the same read can keep a later ECCD from
+  being recorded: the flash holds the first error's address and flags until
+  they are cleared (RM0456 7.3.2 for the U5; the other families record errors
+  the same way). That later double error still raises its NMI, and the
+  data is still checked by its CRC, hash or signature, so the read is still
+  rejected as damaged. "Every ECCD is caught" is not literally true, though:
+  such a read may not be zeroed or counted.
+- **No address check.** A double error during a guarded read counts as damage
+  of that read wherever the flash reports it, as the boards' store handlers do.
+  A double error in a code fetch inside the window (bootloader code in user
+  flash) therefore zeroes the read too. With `LAUNCHCORE_VERIFY_AT_BOOT` that
+  can mark a good slot BAD; on a board with one slot that ends in recovery.
+  A lasting double error in bootloader code cannot boot anyway.
+- **Vector table without `LAUNCHCORE_VERIFY_AT_BOOT`.** A build with
+  `LAUNCHCORE_VERIFY_AT_BOOT 0` reads the image's stack pointer and reset
+  vector in `launchcore_jump_to_image()` (`bootloader/src/boot_jump.c`) directly,
+  outside the guard. A torn word there takes the "anything else" NMI path:
+  a reset, and the next boot reads it again, a reset loop rather than
+  recovery. With `LAUNCHCORE_VERIFY_AT_BOOT` (the default) the slot is read
+  and checked through the guard first, so a torn vector table is rejected
+  before the jump.
+- **Storage errors (not ECC).** On `ERR_STORAGE`,
+  `launchcore_metadata_read_latest()` writes the default record to its output.
+  The boot flow in `main.c` goes to recovery on that status, but other callers
+  (`update_lib`, `recovery_install.c`, `bootloader_update.c`,
+  `recovery_lcrp.c`) ignore it, and some commit what they read: on a storage
+  error they would commit the default record over metadata that may be intact.
+  An internal-flash driver's read does not fail, so this cannot happen on
+  internal-flash boards. A board whose metadata is on external flash must
+  check the status before committing.
+
 A bootloader with a vector table of its own (not the CubeMX startup file,
 whose `NMI_Handler` entry is weak) must point the NMI entry at `NMI_Handler`;
 otherwise the linker drops this handler and the NMI still runs the board's
@@ -66,11 +102,14 @@ values are the first stage's (`first_stage_chips.h`), TrustZone off:
 | L5 (RM0438) | FLASH_ECCR 0x40022030 | ICACHE invalidated | SYSF_ECC |
 | H5 (RM0481) | FLASH_ECCDETR 0x40022104 | ECCC in FLASH_ECCCORR; ICACHE invalidated | OBK, DATA, SYSF, OTP |
 
-STM32H7: not automatic. The board opts in with
-`LAUNCHCORE_FLASH_TORN_BUS_FAULT 1`; the guard then masks interrupts with
-FAULTMASK and ignores bus faults (BFHFNMIGN) during each read, so a storage
-driver that waits on `HAL_GetTick()` (an external flash) must not need the
-tick to advance while it reads. No VREFBUF, option byte or clock is touched on
+STM32H7: not picked by part macro; the board sets
+`LAUNCHCORE_FLASH_TORN_BUS_FAULT 1`, and every H7 build with two bootloader
+copies must set it. The guard then masks interrupts with FAULTMASK and ignores
+bus faults (BFHFNMIGN) during each read, so a storage driver that waits on
+`HAL_GetTick()` (an external flash) must not need the tick to advance while it
+reads. Any bus fault during a guarded read counts as damage of that read,
+including one from an external memory bus (OCTOSPI/HyperBus), not only a torn
+internal flash word. No VREFBUF, option byte or clock is touched on
 any family.
 
 ## Cost
@@ -92,7 +131,9 @@ rollback image, a torn staged application, and NMIs that must reset. Against
 the 4.0.0 `main.c` the first case already hangs in the NMI handler.
 
 Not proved on the host: the real NMI timing and register behaviour. Bench
-check: on a board, cut power during a metadata commit (or stop a flash word
-program halfway with a reset from the debugger) until a boot shows
-`launchcore_boot_ecc_reads` above 0; the board must boot the image the other
-metadata page names.
+check, on a spare G4, H5 and U5 board (not a flight board): make a torn
+metadata word, either by cutting power during a metadata commit or by stopping
+a flash word program halfway over SWD (reset from the debugger during the
+program), until a boot shows `launchcore_boot_ecc_reads` above 0. The board
+must not hang: it boots the image the other metadata page names, and the next
+commit rewrites the torn page.
