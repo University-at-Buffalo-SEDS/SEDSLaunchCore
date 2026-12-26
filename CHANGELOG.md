@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- Bootloader: a flash ECC double error in any boot-flow read is damage, never
+  a hang (docs/flash_ecc.md). On STM32G4, H5, U5 and L5 such a word (left by a
+  power loss while it was programmed) raised an NMI, and the startup file's
+  handler looped forever: a DAQ board hung on every boot on 2026-09-22 with a
+  torn metadata page. `bootloader/src/main.c` now runs every storage read of
+  the boot flow inside `launchcore/read_guard.h` and zeroes a read that hit a
+  double error, so the caller's damaged-content path runs: the other metadata
+  page or the default record, the other slot, a rejected staged image. It
+  defines `NMI_Handler`: a double error during a guarded read returns, anything
+  else resets (`platform_system_reset()`). Opt out with
+  `LAUNCHCORE_BOARD_NMI_HANDLER` (the board's handler then calls
+  `launchcore_flash_ecc_nmi()`).
+- `launchcore/flash_ecc_chips.h`: the ECC registers of the G4, H5, U5 and L5,
+  picked by the CMSIS part macro when the board sets no `LAUNCHCORE_FLASH_ECCR`
+  (opt out: `LAUNCHCORE_FLASH_ECC_AUTO 0`). STM32H7 boards opt in with
+  `LAUNCHCORE_FLASH_TORN_BUS_FAULT 1`. The application is unchanged.
+
 ## 4.0.0
 
 Breaking: two bootloader copies are the default on every chip.

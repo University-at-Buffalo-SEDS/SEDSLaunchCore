@@ -20,6 +20,107 @@
 #define THERMAL_POLL() ((void)0)
 #endif
 
+/* Flash ECC double errors in bootloader reads (docs/flash_ecc.md). A power loss while a flash word is programmed (a metadata
+ * or trial-counter commit, an image the application was staging) can leave a
+ * word whose ECC fails. On the G4, H5, U5 and L5 reading it raises an NMI, and
+ * the startup file's handler loops forever: the board hung on every boot. Each
+ * read of the boot flow now runs inside the read guard, and a read that hit a
+ * double error returns with its buffer zeroed. Zero fails every magic, CRC and
+ * hash check, so each caller takes its path for damaged content: the other
+ * metadata page, the other slot, a rejected staged image. (A read error would
+ * be wrong: a storage error is not proof of a bad image, see the boot loop.) */
+#if !defined(LAUNCHCORE_FLASH_ECCR) && !(defined(LAUNCHCORE_FLASH_TORN_BUS_FAULT) && LAUNCHCORE_FLASH_TORN_BUS_FAULT)
+#ifndef LAUNCHCORE_FLASH_ECC_AUTO
+#define LAUNCHCORE_FLASH_ECC_AUTO 1
+#endif
+#if LAUNCHCORE_FLASH_ECC_AUTO
+#include "launchcore/flash_ecc_chips.h"
+#endif
+#endif
+#if defined(LAUNCHCORE_FLASH_ECCR) || (defined(LAUNCHCORE_FLASH_TORN_BUS_FAULT) && LAUNCHCORE_FLASH_TORN_BUS_FAULT)
+#define LAUNCHCORE_BOOT_READ_GUARD 1
+#include "launchcore/read_guard.h"
+#else
+#define LAUNCHCORE_BOOT_READ_GUARD 0
+#endif
+
+#if LAUNCHCORE_BOOT_READ_GUARD
+#ifndef LAUNCHCORE_FLASH_ECC_FOREIGN
+#define LAUNCHCORE_FLASH_ECC_FOREIGN 0u
+#endif
+/* Bootloader reads that hit a double error and were zeroed (debugger). */
+volatile uint32_t launchcore_boot_ecc_reads;
+static launchcore_storage_driver_t guarded_driver;
+static const launchcore_storage_driver_t *board_driver;
+static volatile uint32_t guarded_read_active;
+static volatile uint32_t guarded_ecc_late; /* an ECCD the guard found before its NMI came */
+
+static launchcore_storage_status_t guarded_read(uint32_t addr, void *data, uint32_t len)
+{
+    const uint32_t mark = launchcore_read_guard_begin();
+    guarded_ecc_late = 0u; /* a late NMI that never came does not excuse a later one */
+    guarded_read_active = 1u;
+    const launchcore_storage_status_t status = board_driver->read(addr, data, len);
+#if defined(LAUNCHCORE_FLASH_ECCR)
+    /* A double error whose NMI has not been taken yet: the guard clears ECCD,
+     * so that NMI must find it excused (also while the guard is clearing). */
+    const uint32_t eccr = LAUNCHCORE_FLASH_REG_READ(LAUNCHCORE_FLASH_ECCR);
+    if ((eccr & LAUNCHCORE_FLASH_ECCD_MASK) != 0u && (eccr & LAUNCHCORE_FLASH_ECC_FOREIGN) == 0u &&
+        launchcore_flash_ecc_errors == mark) {
+        guarded_ecc_late = 1u;
+    }
+#endif
+    const bool clean = launchcore_read_guard_end(mark);
+    guarded_read_active = 0u;
+#if defined(LAUNCHCORE_FLASH_ECCR)
+    if (launchcore_flash_ecc_errors != mark) guarded_ecc_late = 0u; /* its NMI was taken and counted */
+#endif
+    if (!clean && status == LAUNCHCORE_STORAGE_OK && data != NULL) {
+        memset(data, 0, len);
+        launchcore_boot_ecc_reads = launchcore_boot_ecc_reads + 1u;
+    }
+    return status;
+}
+
+/* Every read of the boot flow through the guard: the board's driver with
+ * its read wrapped. */
+static void guard_storage_reads(void)
+{
+    if (launchcore_storage_driver() == &guarded_driver) return; /* already (host tests boot again) */
+    board_driver = launchcore_storage_driver();
+    guarded_driver = *board_driver;
+    guarded_driver.read = guarded_read;
+    launchcore_storage_set_driver(&guarded_driver);
+}
+
+#if defined(LAUNCHCORE_FLASH_ECCR) && !defined(LAUNCHCORE_BOARD_NMI_HANDLER)
+/* The bootloader's NMI handler (a board with its own sets
+ * LAUNCHCORE_BOARD_NMI_HANDLER and calls launchcore_flash_ecc_nmi()). A double
+ * error in user flash during a guarded read: cleared and counted, the read
+ * reads as zero. The late NMI of one the guard already found: once. Anything
+ * else (system flash, OTP, a double error outside a guarded read, clock
+ * security): reset, where the startup file's handler looped forever. */
+void NMI_Handler(void)
+{
+    const uint32_t eccr = LAUNCHCORE_FLASH_REG_READ(LAUNCHCORE_FLASH_ECCR);
+    if ((eccr & LAUNCHCORE_FLASH_ECCD_MASK) != 0u) {
+        if (guarded_read_active != 0u && (eccr & LAUNCHCORE_FLASH_ECC_FOREIGN) == 0u) {
+            launchcore_flash_ecc_nmi();
+            return;
+        }
+    } else if (guarded_ecc_late != 0u) {
+        guarded_ecc_late = 0u;
+        return;
+    }
+    platform_system_reset();
+#if LAUNCHCORE_TARGET_CORTEX_M
+    for (;;) {
+    }
+#endif
+}
+#endif
+#endif
+
 static bool reject_pending(launchcore_metadata_t *md, launchcore_slot_id_t slot,
     launchcore_update_reason_t reason)
 {
@@ -76,6 +177,9 @@ int main(void)
     platform_external_ram_init();
     platform_external_flash_init();
     THERMAL_POLL();
+#if LAUNCHCORE_BOOT_READ_GUARD
+    guard_storage_reads();
+#endif
     if (launchcore_storage_init() != LAUNCHCORE_STORAGE_OK) {
         return enter_recovery();
     }

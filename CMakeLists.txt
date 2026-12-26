@@ -585,6 +585,21 @@ if(BUILD_TESTING)
   target_link_libraries(test_boot_adopt_nosign PRIVATE launchcore_update_lib)
   add_test(NAME boot_adopt_nosign COMMAND test_boot_adopt_nosign)
 
+  # A flash ECC double error in a bootloader read (torn metadata, trial
+  # counter, pending or staged image) is damage, never a hang, on the real boot
+  # flow, once per family whose double error raises an NMI (registers from
+  # launchcore/flash_ecc_chips.h, accesses modelled by the test).
+  foreach(_part STM32G491xx STM32U585xx STM32L552xx STM32H523xx)
+    string(TOLOWER ${_part} _part_lower)
+    set(_t test_boot_ecc_${_part_lower})
+    add_executable(${_t} tests/unit/test_boot_ecc.c tests/fixtures/bootloader_main.c)
+    target_include_directories(${_t} PRIVATE tests/fixtures)
+    target_compile_definitions(${_t} PRIVATE ${_part} LAUNCHCORE_TEST_CHIP="${_part}"
+      "LAUNCHCORE_CONFIG_FILE=\"boot_ecc_config.h\"")
+    target_link_libraries(${_t} PRIVATE launchcore_update_lib_signed)
+    add_test(NAME boot_ecc_${_part_lower} COMMAND ${_t})
+  endforeach()
+
   # Provisioning records on both builds.
   add_executable(test_provision_nosign tests/unit/test_provision.c)
   target_link_libraries(test_provision_nosign PRIVATE launchcore_core)
