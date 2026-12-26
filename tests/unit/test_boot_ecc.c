@@ -22,6 +22,8 @@
  *   - a staged application torn: install rejected, the installed image boots
  *   - a double error in system flash during a read, one outside a read, any
  *     other NMI: reset
+ *   - not ECC: a storage read error on the metadata: recovery, nothing
+ *     committed (never a boot from an uninitialised record)
  */
 #include "launchcore/boot.h"
 #include "launchcore/flash_ecc_chips.h"
@@ -98,6 +100,8 @@ void test_flash_reg_write(uint32_t address, uint32_t value)
 extern const launchcore_storage_driver_t launchcore_storage_mock_driver;
 static uint8_t torn[MOCK_SIZE / WORD];
 static long cut_word = -1; /* >=0: power lost while programming this metadata word */
+static int metadata_read_error;  /* reads of a metadata page fail (a storage fault, not ECC) */
+static unsigned metadata_changes; /* metadata erases and writes */
 static launchcore_storage_driver_t driver;
 
 static bool is_metadata(uint32_t addr)
@@ -109,6 +113,7 @@ static bool is_metadata(uint32_t addr)
 
 static launchcore_storage_status_t ecc_read(uint32_t addr, void *data, uint32_t len)
 {
+    if (metadata_read_error && is_metadata(addr)) return LAUNCHCORE_STORAGE_ERR_READ;
     const launchcore_storage_status_t status = launchcore_storage_mock_driver.read(addr, data, len);
     if (status != LAUNCHCORE_STORAGE_OK || len == 0u) return status;
     for (uint32_t w = addr / WORD; w <= (addr + len - 1u) / WORD; ++w) {
@@ -122,6 +127,7 @@ static launchcore_storage_status_t ecc_read(uint32_t addr, void *data, uint32_t 
 
 static launchcore_storage_status_t ecc_erase(uint32_t addr, uint32_t len)
 {
+    if (is_metadata(addr)) ++metadata_changes;
     const launchcore_storage_status_t status = launchcore_storage_mock_driver.erase(addr, len);
     if (status == LAUNCHCORE_STORAGE_OK) memset(&torn[addr / WORD], 0, len / WORD);
     return status;
@@ -129,6 +135,7 @@ static launchcore_storage_status_t ecc_erase(uint32_t addr, uint32_t len)
 
 static launchcore_storage_status_t ecc_write(uint32_t addr, const void *data, uint32_t len)
 {
+    if (is_metadata(addr)) ++metadata_changes;
     if (cut_word >= 0 && is_metadata(addr)) {
         const uint32_t words = (len + WORD - 1u) / WORD;
         if ((uint32_t)cut_word < words) {
@@ -410,6 +417,41 @@ static void test_staged_application_torn(void)
     assert(jumped_to == entry(LAUNCHCORE_SLOT_A));
 }
 
+/* Not ECC: the storage driver reports a read error on the metadata. The
+ * records may be intact, so nothing is committed over them and the board
+ * waits in recovery (as for a failed storage init), never booting from an
+ * uninitialised record. Stack garbage that could look like a record is
+ * planted first. */
+static __attribute__((noinline)) void plant_stack_garbage(void)
+{
+    volatile uint8_t garbage[4096];
+    for (size_t i = 0; i < sizeof(garbage); ++i) garbage[i] = (uint8_t)(i & 1u ? 0x00u : 0x01u);
+}
+
+static void test_metadata_read_error(void)
+{
+    uint8_t a[IMAGE_SIZE];
+    fresh();
+    make_image(a, base(LAUNCHCORE_SLOT_A), 10);
+    flash(base(LAUNCHCORE_SLOT_A), a);
+    launchcore_metadata_t md = confirmed_a(a, 1u);
+    put_record(layout()->metadata0_base, &md);
+    metadata_changes = 0u;
+    metadata_read_error = 1;
+    plant_stack_garbage();
+    const int how = boot();
+    metadata_read_error = 0;
+    expect_ran(how, "metadata read error");
+    if (jumped_to != 0u || metadata_changes != 0u) {
+        printf("metadata read error: %s%s\n", jumped_to != 0u ? "booted an image" : "held",
+               metadata_changes != 0u ? ", committed over the metadata" : "");
+        fflush(stdout);
+    }
+    assert(jumped_to == 0u && holds != 0u);
+    assert(metadata_changes == 0u);
+    assert(latest().sequence == 1u);
+}
+
 static void test_other_nmis_reset(void)
 {
     /* No ECC error: some other NMI. */
@@ -460,6 +502,7 @@ int main(void)
         test_pending_image_torn();
         test_confirmed_image_torn();
         test_staged_application_torn();
+        test_metadata_read_error();
         test_other_nmis_reset();
     }
     printf("boot_ecc (%s): ok, %u NMIs, %u reads zeroed\n", LAUNCHCORE_TEST_CHIP, nmis,

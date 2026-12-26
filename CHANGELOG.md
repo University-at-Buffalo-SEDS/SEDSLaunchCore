@@ -18,6 +18,11 @@
   picked by the CMSIS part macro when the board sets no `LAUNCHCORE_FLASH_ECCR`
   (opt out: `LAUNCHCORE_FLASH_ECC_AUTO 0`). STM32H7 boards opt in with
   `LAUNCHCORE_FLASH_TORN_BUS_FAULT 1`. The application is unchanged.
+- Fix: `launchcore_metadata_read_latest()` returned `ERR_STORAGE` without
+  writing its output, and the bootloader ignored the status and booted from an
+  uninitialised record (it could adopt an image and commit over intact
+  metadata). The output is now the default record on a storage error, and the
+  bootloader goes to recovery without committing, as for a failed storage init.
 
 ## 4.0.0
 

@@ -24,6 +24,13 @@ erased page next to an intact one is the visible trace of a commit that
 stopped after its erase (DAQ, 2026-11-30: a timed-out cache invalidation made
 the storage driver report an erase failure).
 
+A storage driver error while reading either page is different from an invalid
+page: `launchcore_metadata_read_latest()` returns `ERR_STORAGE` with the
+default record in its output (never the caller's uninitialised memory), and
+the bootloader goes to recovery without committing anything, as it does when
+`launchcore_storage_init()` fails. The records may still be intact, so they
+are neither replaced nor used to pick a slot.
+
 ## Adopting a newly flashed image
 
 A factory or SWD flash writes Slot A without going through the update API.

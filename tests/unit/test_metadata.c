@@ -27,6 +27,32 @@ typedef struct __attribute__((packed)) {
     uint32_t metadata_crc32;
 } test_metadata_v1_t;
 
+/* A storage driver whose reads of one metadata page fail. */
+extern const launchcore_storage_driver_t launchcore_storage_mock_driver;
+static uint32_t failing_page;
+static launchcore_storage_status_t failing_read(uint32_t addr, void *data, uint32_t len)
+{
+    if (addr == failing_page) return LAUNCHCORE_STORAGE_ERR_READ;
+    return launchcore_storage_mock_driver.read(addr, data, len);
+}
+
+/* A read error on either page: ERR_STORAGE, and the output is the default
+ * record, never the caller's memory as it was. */
+static void test_storage_error_output(uint32_t page)
+{
+    launchcore_storage_driver_t driver = launchcore_storage_mock_driver;
+    driver.read = failing_read;
+    failing_page = page;
+    launchcore_storage_set_driver(&driver);
+    launchcore_metadata_t out;
+    memset(&out, 0xA5, sizeof(out));
+    assert(launchcore_metadata_read_latest(&out) == LAUNCHCORE_METADATA_ERR_STORAGE);
+    launchcore_metadata_t blank;
+    launchcore_metadata_init_default(&blank);
+    assert(memcmp(&out, &blank, sizeof(out)) == 0);
+    launchcore_storage_set_driver(&launchcore_storage_mock_driver);
+}
+
 int main(void)
 {
     assert(launchcore_storage_init() == LAUNCHCORE_STORAGE_OK);
@@ -67,5 +93,8 @@ int main(void)
     assert(latest.sequence == 9u);
     assert(latest.confirmed_slot == LAUNCHCORE_SLOT_A);
     assert(latest.update_result == LAUNCHCORE_UPDATE_RESULT_NONE);
+
+    test_storage_error_output(layout->metadata0_base);
+    test_storage_error_output(layout->metadata1_base);
     return 0;
 }

@@ -113,6 +113,10 @@ launchcore_metadata_status_t launchcore_metadata_read_latest(launchcore_metadata
     launchcore_metadata_status_t a_status = metadata_read_record(layout->metadata0_base, &a);
     launchcore_metadata_status_t b_status = metadata_read_record(layout->metadata1_base, &b);
     if (a_status == LAUNCHCORE_METADATA_ERR_STORAGE || b_status == LAUNCHCORE_METADATA_ERR_STORAGE) {
+        /* Never leave *out as the caller's (often uninitialised) memory: the
+         * default record, as for no valid record. The status still says the
+         * read failed; a storage fault is not proof that the metadata is gone. */
+        launchcore_metadata_init_default(out);
         return LAUNCHCORE_METADATA_ERR_STORAGE;
     }
     if (a_status != LAUNCHCORE_METADATA_OK) memset(&a, 0, sizeof(a));

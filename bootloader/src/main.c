@@ -186,7 +186,12 @@ int main(void)
 
     const launchcore_storage_driver_t *storage = launchcore_storage_driver();
     launchcore_metadata_t md;
-    (void)launchcore_metadata_read_latest(&md);
+    /* Metadata that cannot be read is a storage fault, not blank metadata:
+     * recovery, as for a failed storage init, and nothing is committed over
+     * records that may still be intact. */
+    if (launchcore_metadata_read_latest(&md) == LAUNCHCORE_METADATA_ERR_STORAGE) {
+        return enter_recovery();
+    }
     THERMAL_POLL();
     if (!launchcore_process_staged_bundle(&md)) {
         return enter_recovery();
@@ -228,7 +233,9 @@ int main(void)
     if (launchcore_adopt_flashed_image(&md) == LAUNCHCORE_ADOPT_ERROR) {
         /* Not committed: continue from what is stored, not the in-memory
          * adoption (the boot loop then rejects the unnamed image). */
-        (void)launchcore_metadata_read_latest(&md);
+        if (launchcore_metadata_read_latest(&md) == LAUNCHCORE_METADATA_ERR_STORAGE) {
+            return enter_recovery();
+        }
     }
     for (unsigned int attempt = 0u; attempt < 2u; ++attempt) {
         launchcore_slot_id_t slot = launchcore_select_slot(&md);
