@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.2.0
 
 - Persistent store: `launchcore_persist_space_strict()` reports the active
   bank's free bytes and what a compaction would leave free (read-only), and
