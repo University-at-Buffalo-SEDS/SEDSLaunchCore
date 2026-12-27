@@ -59,8 +59,8 @@ static bool adc_start(void)
     (void)RCC->AHB2ENR;
     /* Both ADCs are off after reset, as CKMODE needs. HCLK/4: synchronous, so
      * no kernel clock (ADC12SEL is "none" after reset), and at most 42.5 MHz
-     * at 170 MHz, under the 60 MHz limit. VREFBUF stays off: VREF+ is the
-     * board's, and VREFINT measures VDDA. */
+     * at 170 MHz, under the 60 MHz limit. This driver does not use VREFBUF;
+     * it measures VDDA via VREFINT. */
     ADC12_COMMON->CCR = ADC_CCR_CKMODE_0 | ADC_CCR_CKMODE_1 | ADC_CCR_VSENSESEL | ADC_CCR_VREFEN;
     ADC1->CR = 0u; /* DEEPPWD off */
     ADC1->CR = ADC_CR_ADVREGEN;

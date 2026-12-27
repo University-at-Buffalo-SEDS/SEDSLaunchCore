@@ -109,8 +109,8 @@ bus faults (BFHFNMIGN) during each read, so a storage driver that waits on
 `HAL_GetTick()` (an external flash) must not need the tick to advance while it
 reads. Any bus fault during a guarded read counts as damage of that read,
 including one from an external memory bus (OCTOSPI/HyperBus), not only a torn
-internal flash word. No VREFBUF, option byte or clock is touched on
-any family.
+internal flash word. The ECC handling does not use VREFBUF and touches no
+option byte or clock on any family.
 
 ## Cost
 

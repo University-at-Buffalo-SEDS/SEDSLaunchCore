@@ -147,8 +147,9 @@ No template wiring: a G4 board calls the driver from its own `platform.c`
   calibration TS_CAL1 at 30 C (0x1FFF75A8), TS_CAL2 at 130 C (0x1FFF75CA) and
   VREFINT_CAL (0x1FFF75AA), all taken at VDDA = 3.0 V; the VREFINT reading
   scales the sensor reading to the real VDDA, so the board's supply does not
-  matter. VREFBUF is never used or enabled. Start-up as RM0440 asks: deep
-  power-down off, regulator then 20 us, single-ended calibration, 4 ADC cycles,
+  matter. This driver does not use VREFBUF; it measures VDDA via VREFINT.
+  Start-up as RM0440 asks: deep power-down off, regulator then 20 us,
+  single-ended calibration, 4 ADC cycles,
   ADEN and ADRDY, 120 us for the sensor; every wait is bounded and a sensor that
   does not answer reads as unreadable (the governor counts 4 in a row as hot).
   `launchcore_stm32g4_adc_stop()`, from `platform_deinit_before_jump()`, resets

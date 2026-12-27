@@ -14,7 +14,7 @@
  *          and VREFINT sections; datasheet tables "Temperature sensor
  *          calibration values" and "Internal voltage reference calibration
  *          values"). VREFINT measures the real VDDA, so the reading does not
- *          depend on the board's supply. VREFBUF is never used or enabled.
+ *          depend on the board's supply. This driver does not use VREFBUF.
  *          launchcore_stm32g4_adc_stop() puts ADC1/ADC2 and their common
  *          registers (CCR VSENSESEL/VREFEN, CKMODE) back to reset state and
  *          turns the ADC12 clock off again, for the application's own ADC setup.
